@@ -20,7 +20,9 @@ export class StreamingTimeStretcher {
     }
 
     const stretch = new Stretch(true);
-    stretch.setParameters(sampleRate, 0, 0, 8);
+    // Full correlation search + 12ms overlap avoids choppy joins at 1.25x-1.3x
+    (stretch as unknown as { quickSeek: boolean }).quickSeek = false;
+    stretch.setParameters(sampleRate, 0, 0, 12);
     stretch.tempo = clamped;
     this.stretch = stretch;
   }
@@ -48,7 +50,8 @@ export class StreamingTimeStretcher {
   }
 
   /**
-   * Flushes any trailing audio held inside SoundTouch's overlap window at turn end.
+   * Flushes any trailing audio held inside SoundTouch's overlap window at turn end,
+   * trims appended zero silence, and applies a smooth micro fade-out.
    */
   flush(): Float32Array {
     if (!this.stretch) return new Float32Array(0);
@@ -58,7 +61,23 @@ export class StreamingTimeStretcher {
     this.stretch.inputBuffer.putSamples(silence, 0, padFrames);
     this.stretch.process();
 
-    return this.drainOutput();
+    const drained = this.drainOutput();
+    if (drained.length === 0) return drained;
+
+    let lastNonSilent = drained.length - 1;
+    while (lastNonSilent > 0 && Math.abs(drained[lastNonSilent]) < 1e-4) {
+      lastNonSilent--;
+    }
+
+    const trimmed = drained.subarray(0, Math.min(drained.length, lastNonSilent + 64));
+    const fadeLen = Math.min(64, trimmed.length);
+    const out = new Float32Array(trimmed.length);
+    out.set(trimmed);
+    for (let i = 0; i < fadeLen; i++) {
+      const idx = out.length - fadeLen + i;
+      out[idx] *= 1 - (i + 1) / fadeLen;
+    }
+    return out;
   }
 
   private drainOutput(): Float32Array {
@@ -71,7 +90,8 @@ export class StreamingTimeStretcher {
 
     const monoOut = new Float32Array(availableFrames);
     for (let i = 0; i < availableFrames; i++) {
-      monoOut[i] = stereoOut[i * 2];
+      const s = stereoOut[i * 2];
+      monoOut[i] = Number.isFinite(s) ? Math.max(-0.98, Math.min(0.98, s)) : 0;
     }
     return monoOut;
   }

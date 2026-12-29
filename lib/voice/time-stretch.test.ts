@@ -35,4 +35,24 @@ describe("StreamingTimeStretcher", () => {
     expect(fastTotal).toBeLessThan(input.length * 0.95);
     expect(slowTotal).toBeGreaterThan(fastTotal * 1.5);
   });
+
+  it("stays bounded and finite at 1.25x and 1.3x across streamed chunks", () => {
+    for (const speed of [1.25, 1.3]) {
+      const stretcher = new StreamingTimeStretcher(speed);
+      const all: number[] = [];
+      for (let c = 0; c < 15; c++) {
+        const chunk = generateSineWave(1024);
+        const out = stretcher.processChunk(chunk);
+        for (let i = 0; i < out.length; i++) all.push(out[i]);
+      }
+      const tail = stretcher.flush();
+      for (let i = 0; i < tail.length; i++) all.push(tail[i]);
+
+      expect(all.length).toBeGreaterThan(5000);
+      for (const s of all) {
+        expect(Number.isFinite(s)).toBe(true);
+        expect(Math.abs(s)).toBeLessThanOrEqual(0.98);
+      }
+    }
+  });
 });

@@ -3,6 +3,25 @@ import { StreamingTimeStretcher } from "@/lib/voice/time-stretch";
 
 const GEMINI_OUTPUT_SAMPLE_RATE = 24000;
 
+function concatFloat32(chunks: Float32Array[]): Float32Array {
+  let total = 0;
+  for (const c of chunks) total += c.length;
+  const out = new Float32Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  return out;
+}
+
+function applyEdgeFadeIn(samples: Float32Array, fadeSamples = 64): void {
+  const len = Math.min(fadeSamples, samples.length);
+  for (let i = 0; i < len; i++) {
+    samples[i] *= (i + 1) / len;
+  }
+}
+
 export class AudioPlaybackQueue {
   private context: AudioContext | null = null;
   private nextStartTime = 0;
@@ -12,6 +31,12 @@ export class AudioPlaybackQueue {
   private pendingSpeed = 1.0;
   private activeStretcher: StreamingTimeStretcher | null = null;
   private firstChunkCallbackPending: (() => void) | null = null;
+
+  // Holds a small initial cushion on fast playback (>1.05x) so playback doesn't
+  // outrun incoming WebSocket audio chunks and crackle mid-sentence.
+  private prebufferChunks: Float32Array[] = [];
+  private prebufferSamples = 0;
+  private prebufferReleased = false;
 
   constructor(onDrain?: () => void, initialSpeed = 1.0) {
     this.onDrainCallback = onDrain;
@@ -45,10 +70,26 @@ export class AudioPlaybackQueue {
     this.pendingSpeed = Math.min(1.3, Math.max(0.7, speed));
   }
 
-  private scheduleSamples(samples: Float32Array): void {
-    if (samples.length === 0) return;
+  private requiredPrebufferSamples(): number {
+    const speed = this.activeStretcher?.getSpeed() ?? this.pendingSpeed;
+    // ~160ms cushion when sped up (>1.05x), ~40ms otherwise
+    return speed > 1.05 ? 3840 : 960;
+  }
+
+  private scheduleSamples(rawSamples: Float32Array): void {
+    if (rawSamples.length === 0) return;
 
     const ctx = this.ensureContext();
+    const now = ctx.currentTime;
+    const isFreshStart =
+      this.activeSources.size === 0 || this.nextStartTime <= now + 0.002;
+
+    const samples = new Float32Array(rawSamples.length);
+    samples.set(rawSamples);
+    if (isFreshStart) {
+      applyEdgeFadeIn(samples, 64);
+    }
+
     const buffer = ctx.createBuffer(
       1,
       samples.length,
@@ -60,8 +101,9 @@ export class AudioPlaybackQueue {
     source.buffer = buffer;
     source.connect(ctx.destination);
 
-    const now = ctx.currentTime;
-    const startAt = Math.max(now + 0.01, this.nextStartTime);
+    const speed = this.activeStretcher?.getSpeed() ?? this.pendingSpeed;
+    const leadSec = speed > 1.05 ? 0.08 : 0.03;
+    const startAt = isFreshStart ? now + leadSec : this.nextStartTime;
     const wasIdle = this.activeSources.size === 0;
 
     this.nextStartTime = startAt + buffer.duration;
@@ -98,27 +140,60 @@ export class AudioPlaybackQueue {
         this.pendingSpeed,
         GEMINI_OUTPUT_SAMPLE_RATE
       );
+      this.prebufferChunks = [];
+      this.prebufferSamples = 0;
+      this.prebufferReleased = false;
     }
 
     const stretched = this.activeStretcher.processChunk(rawSamples);
+    if (stretched.length === 0) return;
+
+    if (!this.prebufferReleased) {
+      this.prebufferChunks.push(stretched);
+      this.prebufferSamples += stretched.length;
+
+      if (this.prebufferSamples < this.requiredPrebufferSamples()) {
+        return;
+      }
+
+      this.prebufferReleased = true;
+      const merged = concatFloat32(this.prebufferChunks);
+      this.prebufferChunks = [];
+      this.prebufferSamples = 0;
+      this.scheduleSamples(merged);
+      return;
+    }
+
     this.scheduleSamples(stretched);
   }
 
   /**
-   * Flushes any buffered time-stretch tail when a model turn finishes,
+   * Flushes any buffered prebuffer + time-stretch tail when a model turn finishes,
    * and resets the active stretcher so the next reply picks up pendingSpeed.
    */
   finishTurn(): void {
-    if (this.activeStretcher) {
-      const tail = this.activeStretcher.flush();
-      this.activeStretcher = null;
+    const tail = this.activeStretcher?.flush() ?? new Float32Array(0);
+
+    if (this.prebufferChunks.length > 0) {
+      const chunks =
+        tail.length > 0
+          ? [...this.prebufferChunks, tail]
+          : this.prebufferChunks;
+      this.prebufferChunks = [];
+      this.prebufferSamples = 0;
+      this.prebufferReleased = true;
+      this.scheduleSamples(concatFloat32(chunks));
+    } else if (tail.length > 0) {
       this.scheduleSamples(tail);
     }
+
+    this.activeStretcher = null;
+    this.prebufferReleased = false;
     this.firstChunkCallbackPending = null;
   }
 
   isPlaying(): boolean {
-    return this.activeSources.size > 0;
+    return this.activeSources.size > 0 || this.prebufferSamples > 0;
   }
 
   /**
@@ -137,6 +212,9 @@ export class AudioPlaybackQueue {
     this.activeSources.clear();
     this.nextStartTime = 0;
     this.activeStretcher = null;
+    this.prebufferChunks = [];
+    this.prebufferSamples = 0;
+    this.prebufferReleased = false;
     this.firstChunkCallbackPending = null;
   }
 
