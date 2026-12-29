@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { apiErrorResponse } from "@/lib/api-errors";
 import { ensureDbReady } from "@/lib/db";
 import { LIVE_MODEL, buildLiveConnectConfig } from "@/lib/live-config";
-import { DEFAULT_VOICE_SETTINGS, VoiceSettings } from "@/lib/types";
+import { normalizeVoiceSettings } from "@/lib/settings-schema";
+import { VoiceSettings } from "@/lib/types";
 
 export async function POST(request: Request) {
   try {
@@ -44,12 +45,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const settings: VoiceSettings = {
-      ...DEFAULT_VOICE_SETTINGS,
-      ...(body.settings ?? {}),
-    };
+    const settings = normalizeVoiceSettings(body.settings);
 
     const liveConfig = buildLiveConnectConfig(settings);
+    const { systemInstruction: _omitSys, ...lockedConfig } = liveConfig;
 
     const ai = new GoogleGenAI({
       apiKey,
@@ -64,8 +63,11 @@ export async function POST(request: Request) {
         newSessionExpireTime: new Date(now + 2 * 60 * 1000).toISOString(),
         liveConnectConstraints: {
           model: LIVE_MODEL,
-          config: liveConfig,
+          // Keep systemInstruction unlocked so Tone/Language/Length/Custom instructions
+          // can update mid-session via sendContextUpdate without WebSocket 1008 errors.
+          config: lockedConfig,
         },
+        lockAdditionalFields: [],
       },
     });
 
