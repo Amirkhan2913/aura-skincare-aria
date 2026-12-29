@@ -1,0 +1,566 @@
+import {
+  GoogleGenAI,
+  LiveServerMessage,
+  Session,
+} from "@google/genai";
+import { buildLiveConnectConfig } from "@/lib/live-config";
+import {
+  CallAgentState,
+  HandoffRecord,
+  TranscriptEntry,
+  VoiceSettings,
+} from "@/lib/types";
+import { MicCapture } from "@/lib/voice/mic-capture";
+import { AudioPlaybackQueue } from "@/lib/voice/playback";
+import { SilenceTimer } from "@/lib/voice/silence-timer";
+
+const SPEECH_RMS_THRESHOLD = 0.018;
+const SPEECH_END_HANGOVER_MS = 350;
+
+function mergeTranscriptText(existing: string, incoming: string): string {
+  if (!incoming) return existing;
+  if (!existing) return incoming.trimStart();
+  if (incoming === existing) return existing;
+  const needsSpace =
+    !existing.endsWith(" ") &&
+    !/^[.,!?;:'")\]]/.test(incoming) &&
+    !incoming.startsWith(" ");
+  return needsSpace ? `${existing} ${incoming}` : `${existing}${incoming}`;
+}
+
+function nowTimeLabel(): string {
+  return new Date().toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+export interface LiveVoiceControllerCallbacks {
+  onCallId: (callId: string | null) => void;
+  onStateChange: (state: CallAgentState) => void;
+  onTranscriptChange: (entries: TranscriptEntry[]) => void;
+  onHandoff: (handoff: HandoffRecord) => void;
+  onOrdersMutated: () => void;
+  onError: (message: string) => void;
+  onMicLevel?: (rms: number) => void;
+}
+
+export class LiveVoiceController {
+  private readonly callbacks: LiveVoiceControllerCallbacks;
+  private session: Session | null = null;
+  private mic: MicCapture | null = null;
+  private playback: AudioPlaybackQueue | null = null;
+  private silenceTimer: SilenceTimer | null = null;
+
+  private callId: string | null = null;
+  private agentState: CallAgentState = "idle";
+  private transcript: TranscriptEntry[] = [];
+  private activeCustomerEntryId: string | null = null;
+  private activeAriaEntryId: string | null = null;
+
+  private isToolCallPending = false;
+  private pendingToolIds = new Set<string>();
+  private turnCompleteArrived = false;
+  private endAfterGoodbyeDrains = false;
+  private closing = false;
+  private errorReported = false;
+
+  private userSpeakingNow = false;
+  private lastVoiceActivityAt = 0;
+  private lastUserSpeechEndedAt = 0;
+  private awaitingResponseLatency = false;
+  private currentTurnResponseTimeMs: number | undefined;
+
+  constructor(callbacks: LiveVoiceControllerCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  private setState(next: CallAgentState): void {
+    this.agentState = next;
+    this.callbacks.onStateChange(next);
+    // Silence timer runs ONLY while actively listening and no tool is running
+    this.silenceTimer?.setPaused(next !== "listening" || this.isToolCallPending);
+  }
+
+  private addSystemLine(text: string): void {
+    this.transcript = [
+      ...this.transcript,
+      {
+        id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        speaker: "system",
+        text,
+        timestamp: nowTimeLabel(),
+      },
+    ];
+    this.callbacks.onTranscriptChange(this.transcript);
+  }
+
+  private appendCustomerText(chunk: string): void {
+    if (!chunk) return;
+    if (!this.activeCustomerEntryId) {
+      const id = `cust-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      this.activeCustomerEntryId = id;
+      this.transcript = [
+        ...this.transcript,
+        {
+          id,
+          speaker: "customer",
+          text: chunk.trimStart(),
+          timestamp: nowTimeLabel(),
+        },
+      ];
+    } else {
+      this.transcript = this.transcript.map((entry) =>
+        entry.id === this.activeCustomerEntryId
+          ? { ...entry, text: mergeTranscriptText(entry.text, chunk) }
+          : entry
+      );
+    }
+    this.callbacks.onTranscriptChange(this.transcript);
+  }
+
+  private appendAriaText(chunk: string): void {
+    if (!chunk) return;
+    if (!this.activeAriaEntryId) {
+      const id = `aria-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      this.activeAriaEntryId = id;
+      this.transcript = [
+        ...this.transcript,
+        {
+          id,
+          speaker: "aria",
+          text: chunk.trimStart(),
+          timestamp: nowTimeLabel(),
+          responseTimeMs: this.currentTurnResponseTimeMs,
+        },
+      ];
+    } else {
+      this.transcript = this.transcript.map((entry) =>
+        entry.id === this.activeAriaEntryId
+          ? {
+              ...entry,
+              text: mergeTranscriptText(entry.text, chunk),
+              responseTimeMs:
+                entry.responseTimeMs ?? this.currentTurnResponseTimeMs,
+            }
+          : entry
+      );
+    }
+    this.callbacks.onTranscriptChange(this.transcript);
+  }
+
+  private attachLatencyToAriaEntry(ms: number): void {
+    if (!this.activeAriaEntryId) return;
+    this.transcript = this.transcript.map((entry) =>
+      entry.id === this.activeAriaEntryId && entry.responseTimeMs === undefined
+        ? { ...entry, responseTimeMs: ms }
+        : entry
+    );
+    this.callbacks.onTranscriptChange(this.transcript);
+  }
+
+  private getLatestCustomerUtterance(): string {
+    for (let i = this.transcript.length - 1; i >= 0; i--) {
+      if (this.transcript[i].speaker === "customer") {
+        return this.transcript[i].text;
+      }
+    }
+    return "";
+  }
+
+  async startCall(settings: VoiceSettings): Promise<void> {
+    if (this.agentState !== "idle") return;
+
+    this.closing = false;
+    this.errorReported = false;
+    this.transcript = [];
+    this.activeCustomerEntryId = null;
+    this.activeAriaEntryId = null;
+    this.isToolCallPending = false;
+    this.pendingToolIds.clear();
+    this.endAfterGoodbyeDrains = false;
+    this.callbacks.onTranscriptChange([]);
+    this.setState("connecting");
+
+    try {
+      this.playback = new AudioPlaybackQueue(() => {
+        if (this.endAfterGoodbyeDrains) {
+          void this.endCall("Ended after silence check-in.");
+          return;
+        }
+        if (
+          !this.closing &&
+          this.turnCompleteArrived &&
+          !this.isToolCallPending
+        ) {
+          this.setState("listening");
+        }
+      });
+      await this.playback.prepare();
+
+      this.mic = new MicCapture();
+      // Request microphone up front so permission failure fails immediately before burning a token
+      await this.mic.start(({ pcmBase64, rms }) => {
+        this.callbacks.onMicLevel?.(rms);
+
+        const now = performance.now();
+        if (rms > SPEECH_RMS_THRESHOLD) {
+          this.userSpeakingNow = true;
+          this.lastVoiceActivityAt = now;
+          this.silenceTimer?.markUserActivity();
+          if (this.agentState === "thinking") {
+            this.setState("listening");
+          }
+        } else if (
+          this.userSpeakingNow &&
+          now - this.lastVoiceActivityAt > SPEECH_END_HANGOVER_MS
+        ) {
+          this.userSpeakingNow = false;
+          this.lastUserSpeechEndedAt = this.lastVoiceActivityAt;
+          this.awaitingResponseLatency = true;
+          if (
+            this.agentState === "listening" &&
+            !this.playback?.isPlaying()
+          ) {
+            this.setState("thinking");
+          }
+        }
+
+        if (this.session && !this.isToolCallPending && !this.closing) {
+          this.session.sendRealtimeInput({
+            audio: {
+              data: pcmBase64,
+              mimeType: "audio/pcm;rate=16000",
+            },
+          });
+        }
+      });
+
+      const startRes = await fetch("/api/calls/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ voice_settings: settings }),
+      });
+      const startData = (await startRes.json()) as {
+        callId?: string;
+        error?: string;
+      };
+      if (!startRes.ok || !startData.callId) {
+        throw new Error(startData.error || "Failed to initialize call record.");
+      }
+
+      this.callId = startData.callId;
+      this.callbacks.onCallId(this.callId);
+
+      const tokenRes = await fetch("/api/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ callId: this.callId, settings }),
+      });
+      const tokenData = (await tokenRes.json()) as {
+        token?: string;
+        model?: string;
+        error?: string;
+      };
+      if (!tokenRes.ok || !tokenData.token || !tokenData.model) {
+        throw new Error(tokenData.error || "Failed to obtain session token.");
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey: tokenData.token,
+        httpOptions: { apiVersion: "v1alpha" },
+      });
+
+      this.silenceTimer = new SilenceTimer({
+        checkInDelayMs: 12_000,
+        endDelayAfterCheckInMs: 10_000,
+        onCheckIn: () => {
+          if (!this.session || this.closing) return;
+          this.setState("thinking");
+          this.session.sendClientContent({
+            turns: [
+              {
+                role: "user",
+                parts: [
+                  {
+                    text: "[System notice: The customer has been silent for a while. Warmly check in once to ask if they are still there or need anything else, matching the language used in the call.]",
+                  },
+                ],
+              },
+            ],
+            turnComplete: true,
+          });
+        },
+        onTimeoutEnd: () => {
+          if (!this.session || this.closing) return;
+          this.setState("thinking");
+          this.endAfterGoodbyeDrains = true;
+          this.session.sendClientContent({
+            turns: [
+              {
+                role: "user",
+                parts: [
+                  {
+                    text: "[System notice: The customer is still silent after your check-in. Say a polite, brief goodbye and invite them to reach out again anytime.]",
+                  },
+                ],
+              },
+            ],
+            turnComplete: true,
+          });
+        },
+      });
+
+      this.session = await ai.live.connect({
+        model: tokenData.model,
+        config: buildLiveConnectConfig(settings),
+        callbacks: {
+          onopen: () => {
+            this.addSystemLine(`Connected to Aria (${this.callId}).`);
+            this.setState("listening");
+          },
+          onmessage: (msg) => {
+            void this.handleServerMessage(msg);
+          },
+          onerror: (err) => {
+            if (!this.closing && !this.errorReported) {
+              this.errorReported = true;
+              const message =
+                err instanceof ErrorEvent
+                  ? err.message
+                  : "Live voice connection encountered an error.";
+              this.callbacks.onError(message);
+              void this.endCall("Connection interrupted.");
+            }
+          },
+          onclose: (event) => {
+            if (!this.closing && !this.errorReported) {
+              this.errorReported = true;
+              const reason = event?.reason
+                ? `Call disconnected (${event.code}: ${event.reason}).`
+                : "Live voice connection closed.";
+              this.callbacks.onError(reason);
+              void this.endCall("Disconnected.");
+            }
+          },
+        },
+      });
+
+      // Prompt Aria to greet briefly when call opens
+      this.setState("thinking");
+      this.session.sendClientContent({
+        turns: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: "[System notice: The customer just joined the call. Greet them warmly as Aria from Aura Skincare in one brief sentence and ask how you can help.]",
+              },
+            ],
+          },
+        ],
+        turnComplete: true,
+      });
+    } catch (err) {
+      if (!this.errorReported) {
+        this.errorReported = true;
+        const message =
+          err instanceof Error ? err.message : "Could not start the call.";
+        this.callbacks.onError(message);
+      }
+      await this.endCall();
+    }
+  }
+
+  private async handleServerMessage(message: LiveServerMessage): Promise<void> {
+    if (this.closing) return;
+
+    if (message.toolCallCancellation?.ids) {
+      for (const id of message.toolCallCancellation.ids) {
+        this.pendingToolIds.delete(id);
+      }
+      if (this.pendingToolIds.size === 0) {
+        this.isToolCallPending = false;
+      }
+    }
+
+    if (message.toolCall?.functionCalls?.length) {
+      this.isToolCallPending = true;
+      this.setState("thinking");
+
+      const functionResponses = [];
+      for (const fc of message.toolCall.functionCalls) {
+        const fcId = fc.id ?? `tool-${Date.now()}`;
+        const fcName = fc.name ?? "";
+        this.pendingToolIds.add(fcId);
+
+        try {
+          const res = await fetch("/api/tools", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              callId: this.callId,
+              name: fcName,
+              args: fc.args ?? {},
+              recentCustomerUtterance: this.getLatestCustomerUtterance(),
+            }),
+          });
+          const data = (await res.json()) as Record<string, unknown>;
+
+          if (!this.pendingToolIds.has(fcId)) {
+            continue;
+          }
+
+          if (fcName === "transfer_to_human" && data.ok === true && data.handoff) {
+            this.callbacks.onHandoff(data.handoff as HandoffRecord);
+          }
+          if (
+            (fcName === "cancel_order" || fcName === "get_order_details") &&
+            data.ok === true
+          ) {
+            this.callbacks.onOrdersMutated();
+          }
+
+          this.addSystemLine(`Tool ${fcName}: ${data.ok ? "OK" : String(data.error_code ?? "Failed")}`);
+          functionResponses.push({
+            id: fcId,
+            name: fcName,
+            response: data,
+          });
+        } catch (err) {
+          functionResponses.push({
+            id: fcId,
+            name: fcName,
+            response: {
+              ok: false,
+              error_code: "TOOL_NETWORK_ERROR",
+              message:
+                err instanceof Error
+                  ? err.message
+                  : "Tool request failed on server.",
+            },
+          });
+        } finally {
+          this.pendingToolIds.delete(fcId);
+        }
+      }
+
+      this.isToolCallPending = false;
+      if (this.session && functionResponses.length > 0 && !this.closing) {
+        this.session.sendToolResponse({ functionResponses });
+      }
+      this.silenceTimer?.setPaused(this.agentState !== "listening");
+    }
+
+    const sc = message.serverContent;
+    if (!sc) return;
+
+    if (sc.interrupted) {
+      this.playback?.clear();
+      this.activeAriaEntryId = null;
+      this.currentTurnResponseTimeMs = undefined;
+      this.endAfterGoodbyeDrains = false;
+      this.turnCompleteArrived = false;
+      this.setState("listening");
+    }
+
+    if (sc.inputTranscription?.text) {
+      this.silenceTimer?.markUserActivity();
+      this.appendCustomerText(sc.inputTranscription.text);
+      if (!this.userSpeakingNow) {
+        this.lastUserSpeechEndedAt = performance.now();
+        this.awaitingResponseLatency = true;
+      }
+    }
+
+    if (sc.modelTurn?.parts) {
+      this.activeCustomerEntryId = null;
+      this.turnCompleteArrived = false;
+
+      for (const part of sc.modelTurn.parts) {
+        const inlineData = part.inlineData;
+        if (
+          inlineData?.data &&
+          (!inlineData.mimeType || inlineData.mimeType.startsWith("audio/"))
+        ) {
+          this.playback?.enqueueBase64Pcm(inlineData.data, () => {
+            if (this.awaitingResponseLatency && this.lastUserSpeechEndedAt > 0) {
+              const ms = Math.max(
+                0,
+                Math.round(performance.now() - this.lastUserSpeechEndedAt)
+              );
+              this.currentTurnResponseTimeMs = ms;
+              this.awaitingResponseLatency = false;
+              this.attachLatencyToAriaEntry(ms);
+            }
+            this.setState("speaking");
+          });
+        }
+      }
+    }
+
+    if (sc.outputTranscription?.text) {
+      this.activeCustomerEntryId = null;
+      this.appendAriaText(sc.outputTranscription.text);
+    }
+
+    if (sc.turnComplete) {
+      this.turnCompleteArrived = true;
+      this.activeAriaEntryId = null;
+      this.currentTurnResponseTimeMs = undefined;
+
+      if (!this.playback?.isPlaying()) {
+        if (this.endAfterGoodbyeDrains) {
+          await this.endCall("Ended after silence check-in.");
+        } else if (!this.isToolCallPending) {
+          this.setState("listening");
+        }
+      }
+    }
+  }
+
+  async endCall(reasonNote?: string): Promise<void> {
+    if (this.closing) return;
+    this.closing = true;
+
+    if (reasonNote) {
+      this.addSystemLine(reasonNote);
+    }
+
+    this.silenceTimer?.dispose();
+    this.silenceTimer = null;
+
+    this.mic?.stop();
+    this.mic = null;
+
+    this.playback?.dispose();
+    this.playback = null;
+
+    if (this.session) {
+      try {
+        this.session.close();
+      } catch {
+        // Ignore already-closed WebSocket
+      }
+      this.session = null;
+    }
+
+    const finishedCallId = this.callId;
+    this.callId = null;
+    this.isToolCallPending = false;
+    this.pendingToolIds.clear();
+    this.setState("idle");
+
+    if (finishedCallId) {
+      await fetch("/api/calls/end", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          callId: finishedCallId,
+          transcript: this.transcript,
+        }),
+      }).catch(() => {});
+    }
+  }
+}
