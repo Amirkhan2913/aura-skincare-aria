@@ -29,10 +29,12 @@ function formatLatencyBadge(ms: number): { text: string; className: string } {
 }
 
 export function TranscriptPanel({ entries }: TranscriptPanelProps) {
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    const container = scrollRef.current;
+    if (!container || entries.length === 0) return;
+    container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
   }, [entries]);
 
   return (
@@ -49,7 +51,10 @@ export function TranscriptPanel({ entries }: TranscriptPanelProps) {
         </span>
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto bg-[#fffdf9] px-6 py-5">
+      <div
+        ref={scrollRef}
+        className="flex-1 space-y-4 overflow-y-auto bg-[#fffdf9] px-6 py-5"
+      >
         {entries.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
             <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#f3ece2] text-[#8d7967]">
@@ -122,7 +127,6 @@ export function TranscriptPanel({ entries }: TranscriptPanelProps) {
             );
           })
         )}
-        <div ref={bottomRef} />
       </div>
     </section>
   );
