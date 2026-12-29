@@ -13,11 +13,12 @@ import {
   VoiceSettings,
 } from "@/lib/types";
 import { MicCapture } from "@/lib/voice/mic-capture";
+import { TurnLatencyTracker } from "@/lib/voice/latency-tracker";
 import { AudioPlaybackQueue } from "@/lib/voice/playback";
 import { SilenceTimer } from "@/lib/voice/silence-timer";
 
-const SPEECH_RMS_THRESHOLD = 0.018;
-const SPEECH_END_HANGOVER_MS = 350;
+const SPEECH_RMS_THRESHOLD = 0.014;
+const SPEECH_END_HANGOVER_MS = 260;
 
 function mergeTranscriptText(existing: string, incoming: string): string {
   if (!incoming) return existing;
@@ -70,7 +71,11 @@ export class LiveVoiceController {
   private errorReported = false;
   private beaconSent = false;
   private activeSettings: VoiceSettings | null = null;
+  private committedSettings: VoiceSettings | null = null;
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
+  private settingsDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly latencyTracker = new TurnLatencyTracker();
+  private currentTurnResponseTimeMs: number | undefined;
 
   private readonly handlePageClose = (): void => {
     if (!this.callId || this.closing || this.beaconSent) return;
@@ -95,6 +100,10 @@ export class LiveVoiceController {
       clearTimeout(this.syncTimer);
       this.syncTimer = null;
     }
+    if (this.settingsDebounceTimer) {
+      clearTimeout(this.settingsDebounceTimer);
+      this.settingsDebounceTimer = null;
+    }
     const push = () => {
       if (!this.callId || this.closing) return;
       void fetch("/api/calls/transcript", {
@@ -113,12 +122,6 @@ export class LiveVoiceController {
       this.syncTimer = setTimeout(push, 700);
     }
   }
-
-  private userSpeakingNow = false;
-  private lastVoiceActivityAt = 0;
-  private lastUserSpeechEndedAt = 0;
-  private awaitingResponseLatency = false;
-  private currentTurnResponseTimeMs: number | undefined;
 
   constructor(callbacks: LiveVoiceControllerCallbacks) {
     this.callbacks = callbacks;
@@ -224,6 +227,9 @@ export class LiveVoiceController {
     this.errorReported = false;
     this.beaconSent = false;
     this.activeSettings = { ...settings };
+    this.committedSettings = { ...settings };
+    this.latencyTracker.resetTurn();
+    this.currentTurnResponseTimeMs = undefined;
     this.transcript = [];
     this.activeCustomerEntryId = null;
     this.activeAriaEntryId = null;
@@ -255,26 +261,29 @@ export class LiveVoiceController {
         this.callbacks.onMicLevel?.(rms);
 
         const now = performance.now();
+        const ariaPlaying =
+          this.agentState === "speaking" || Boolean(this.playback?.isPlaying());
+
         if (rms > SPEECH_RMS_THRESHOLD) {
-          this.userSpeakingNow = true;
-          this.lastVoiceActivityAt = now;
           this.silenceTimer?.markUserActivity();
-          if (this.agentState === "thinking") {
+          if (!ariaPlaying && this.agentState === "thinking") {
             this.setState("listening");
           }
-        } else if (
-          this.userSpeakingNow &&
-          now - this.lastVoiceActivityAt > SPEECH_END_HANGOVER_MS
+        }
+
+        const { userJustEndedSpeech } = this.latencyTracker.onMicFrame(
+          rms,
+          now,
+          SPEECH_RMS_THRESHOLD,
+          SPEECH_END_HANGOVER_MS,
+          ariaPlaying
+        );
+        if (
+          userJustEndedSpeech &&
+          this.agentState === "listening" &&
+          !ariaPlaying
         ) {
-          this.userSpeakingNow = false;
-          this.lastUserSpeechEndedAt = this.lastVoiceActivityAt;
-          this.awaitingResponseLatency = true;
-          if (
-            this.agentState === "listening" &&
-            !this.playback?.isPlaying()
-          ) {
-            this.setState("thinking");
-          }
+          this.setState("thinking");
         }
 
         if (this.session && !this.isToolCallPending && !this.closing) {
@@ -402,7 +411,25 @@ export class LiveVoiceController {
       });
 
       // Prompt Aria to greet briefly when call opens
+      this.latencyTracker.resetTurn();
       this.setState("thinking");
+      if (this.activeSettings) {
+        this.playback?.setNextReplySpeed(this.activeSettings.speed);
+        const initialCommitted = this.committedSettings;
+        if (
+          initialCommitted &&
+          (initialCommitted.tone !== this.activeSettings.tone ||
+            initialCommitted.language !== this.activeSettings.language ||
+            initialCommitted.reply_length !== this.activeSettings.reply_length ||
+            initialCommitted.custom_instructions !==
+              this.activeSettings.custom_instructions)
+        ) {
+          this.session.sendContextUpdate({
+            systemInstruction: buildAriaSystemInstruction(this.activeSettings),
+          });
+          this.committedSettings = { ...this.activeSettings };
+        }
+      }
       this.session.sendClientContent({
         turns: [
           {
@@ -514,6 +541,7 @@ export class LiveVoiceController {
       this.playback?.clear();
       this.activeAriaEntryId = null;
       this.currentTurnResponseTimeMs = undefined;
+      this.latencyTracker.resetTurn();
       this.endAfterGoodbyeDrains = false;
       this.turnCompleteArrived = false;
       this.setState("listening");
@@ -522,11 +550,8 @@ export class LiveVoiceController {
     if (sc.inputTranscription?.text) {
       this.silenceTimer?.markUserActivity();
       this.appendCustomerText(sc.inputTranscription.text);
+      this.latencyTracker.onInputTranscription(performance.now());
       this.scheduleTranscriptSync(false);
-      if (!this.userSpeakingNow) {
-        this.lastUserSpeechEndedAt = performance.now();
-        this.awaitingResponseLatency = true;
-      }
     }
 
     if (sc.modelTurn?.parts) {
@@ -540,13 +565,9 @@ export class LiveVoiceController {
           (!inlineData.mimeType || inlineData.mimeType.startsWith("audio/"))
         ) {
           this.playback?.enqueueBase64Pcm(inlineData.data, () => {
-            if (this.awaitingResponseLatency && this.lastUserSpeechEndedAt > 0) {
-              const ms = Math.max(
-                0,
-                Math.round(performance.now() - this.lastUserSpeechEndedAt)
-              );
+            const ms = this.latencyTracker.consumeLatencyMs(performance.now());
+            if (ms !== undefined) {
               this.currentTurnResponseTimeMs = ms;
-              this.awaitingResponseLatency = false;
               this.attachLatencyToAriaEntry(ms);
             }
             this.setState("speaking");
@@ -566,6 +587,7 @@ export class LiveVoiceController {
       this.turnCompleteArrived = true;
       this.activeAriaEntryId = null;
       this.currentTurnResponseTimeMs = undefined;
+      this.latencyTracker.resetTurn();
       this.scheduleTranscriptSync(true);
 
       if (!this.playback?.isPlaying()) {
@@ -580,38 +602,60 @@ export class LiveVoiceController {
 
   /**
    * Applies live control-panel changes mid-call starting from Aria's next reply.
-   * Voice selection is excluded because speechConfig is fixed for the WebSocket session.
+   * Debounces slider drags so transcript/notifications always match the final settled speed.
    */
   updateSettingsLive(nextSettings: VoiceSettings): void {
     if (this.closing) return;
 
     this.playback?.setNextReplySpeed(nextSettings.speed);
+    this.activeSettings = { ...nextSettings };
 
-    const prev = this.activeSettings;
-    const promptChanged =
-      !prev ||
-      prev.tone !== nextSettings.tone ||
-      prev.language !== nextSettings.language ||
-      prev.reply_length !== nextSettings.reply_length ||
-      prev.custom_instructions !== nextSettings.custom_instructions;
-
-    const speedChanged = prev && prev.speed !== nextSettings.speed;
-
-    if (this.session && promptChanged) {
-      this.session.sendContextUpdate({
-        systemInstruction: buildAriaSystemInstruction(nextSettings),
-      });
-      this.addSystemLine(
-        `Updated live style (${nextSettings.tone}, ${nextSettings.language}, ${nextSettings.reply_length}) — applies from next reply.`
-      );
-    } else if (this.session && speedChanged) {
-      this.addSystemLine(
-        `Updated speech speed to ${nextSettings.speed.toFixed(2)}x — applies from next reply.`
-      );
+    if (this.settingsDebounceTimer) {
+      clearTimeout(this.settingsDebounceTimer);
+      this.settingsDebounceTimer = null;
     }
 
-    this.activeSettings = { ...nextSettings };
-    this.scheduleTranscriptSync(true);
+    const commitUpdate = () => {
+      this.settingsDebounceTimer = null;
+      if (this.closing || !this.activeSettings) return;
+      const settled = this.activeSettings;
+      const prev = this.committedSettings;
+
+      const promptChanged =
+        !prev ||
+        prev.tone !== settled.tone ||
+        prev.language !== settled.language ||
+        prev.reply_length !== settled.reply_length ||
+        prev.custom_instructions !== settled.custom_instructions;
+
+      const speedChanged = !prev || prev.speed !== settled.speed;
+
+      if (this.session && promptChanged) {
+        this.session.sendContextUpdate({
+          systemInstruction: buildAriaSystemInstruction(settled),
+        });
+      }
+
+      if (this.session && (promptChanged || speedChanged)) {
+        const parts: string[] = [];
+        if (promptChanged) {
+          parts.push(
+            `${settled.tone}, ${settled.language}, ${settled.reply_length}`
+          );
+        }
+        if (speedChanged) {
+          parts.push(`speed ${settled.speed.toFixed(2)}x`);
+        }
+        this.addSystemLine(
+          `Updated live settings (${parts.join(", ")}) — applies from next reply.`
+        );
+      }
+
+      this.committedSettings = { ...settled };
+      this.scheduleTranscriptSync(true);
+    };
+
+    this.settingsDebounceTimer = setTimeout(commitUpdate, 250);
   }
 
   async endCall(reasonNote?: string): Promise<void> {
@@ -621,6 +665,10 @@ export class LiveVoiceController {
     if (this.syncTimer) {
       clearTimeout(this.syncTimer);
       this.syncTimer = null;
+    }
+    if (this.settingsDebounceTimer) {
+      clearTimeout(this.settingsDebounceTimer);
+      this.settingsDebounceTimer = null;
     }
     if (typeof window !== "undefined") {
       window.removeEventListener("pagehide", this.handlePageClose);

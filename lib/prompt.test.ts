@@ -25,6 +25,7 @@ describe("buildAriaSystemInstruction", () => {
     expect(prompt).toContain("--- BEGIN CUSTOM INSTRUCTIONS ---");
     expect(prompt).toContain("--- END CUSTOM INSTRUCTIONS ---");
     expect(prompt).toContain("CANNOT place or create new orders");
+    expect(prompt).toContain("CANNOT recommend, suggest, or help choose skincare products");
   });
 
   it("provides distinct wording rules and an example line for each tone", () => {
