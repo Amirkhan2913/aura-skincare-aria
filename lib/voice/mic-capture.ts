@@ -11,7 +11,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.buffer = [];
-    this.targetFrames = 2048;
+    this.targetFrames = 640;
   }
   process(inputs) {
     const input = inputs[0];

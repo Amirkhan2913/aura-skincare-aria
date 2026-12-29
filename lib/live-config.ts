@@ -44,8 +44,8 @@ export function buildLiveConnectConfig(
         disabled: false,
         startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_LOW,
         endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_HIGH,
-        prefixPaddingMs: 120,
-        silenceDurationMs: 550,
+        prefixPaddingMs: 100,
+        silenceDurationMs: 350,
       },
     },
   };

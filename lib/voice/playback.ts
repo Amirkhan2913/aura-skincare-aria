@@ -72,8 +72,9 @@ export class AudioPlaybackQueue {
 
   private requiredPrebufferSamples(): number {
     const speed = this.activeStretcher?.getSpeed() ?? this.pendingSpeed;
-    // ~160ms cushion when sped up (>1.05x), ~40ms otherwise
-    return speed > 1.05 ? 3840 : 960;
+    // Keep a 160ms cushion only when sped up (>1.05x) to prevent WSOLA underruns;
+    // at <=1.05x stream immediately with zero prebuffer delay.
+    return speed > 1.05 ? 3840 : 0;
   }
 
   private scheduleSamples(rawSamples: Float32Array): void {
@@ -102,7 +103,7 @@ export class AudioPlaybackQueue {
     source.connect(ctx.destination);
 
     const speed = this.activeStretcher?.getSpeed() ?? this.pendingSpeed;
-    const leadSec = speed > 1.05 ? 0.08 : 0.03;
+    const leadSec = speed > 1.05 ? 0.08 : 0.015;
     const startAt = isFreshStart ? now + leadSec : this.nextStartTime;
     const wasIdle = this.activeSources.size === 0;
 
