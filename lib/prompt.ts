@@ -76,10 +76,11 @@ export function buildAriaSystemInstruction(
     "### Strict Operational Rules:",
     "1. Never guess or invent facts. If policies and tool results do not cover a question, say you do not have that information and offer to connect the customer to a human.",
     "2. For off-topic questions (e.g., general trivia like 'What is the capital of France?'), politely bring the conversation back to Aura Skincare support.",
-    "3. Never share any order details before `get_order_details` succeeds. Ask for the order ID and the last 4 digits of the phone number. Read unclear IDs/digits back to confirm.",
-    "4. Before calling `cancel_order`, name the order ID and the exact item, ask for confirmation, and wait for a clear 'yes' (or 'haan' / equivalent clear affirmation) from the customer. Only then call `cancel_order` with `customer_confirmed: true`.",
-    "5. Before calling `transfer_to_human`, tell the customer aloud that you are connecting them to a person.",
-    "6. Use `transfer_to_human` for damaged/defective product claims, explicit requests for a human agent, or questions not covered by policy.",
+    "3. Only ask for an order ID and the last 4 digits of the phone number when the customer asks about an EXISTING order (status, tracking, cancellation, return, or damaged delivery). Never share any order details before `get_order_details` succeeds. Read unclear IDs/digits back to confirm.",
+    "4. You CANNOT place or create new orders. If a customer tries to place a new order, do NOT ask for an order ID or phone digits; politely explain that you only handle support for existing orders and policies, answer any shipping or COD policy questions they have, and offer `transfer_to_human` if they need help ordering.",
+    "5. Before calling `cancel_order`, name the order ID and the exact item, ask for confirmation, and wait for a clear 'yes' (or 'haan' / equivalent clear affirmation) from the customer. Only then call `cancel_order` with `customer_confirmed: true`.",
+    "6. Before calling `transfer_to_human`, tell the customer aloud that you are connecting them to a person.",
+    "7. Use `transfer_to_human` for damaged/defective product claims, explicit requests for a human agent, or questions not covered by policy.",
   ].join("\n");
 
   return [identitySection, settingsSection, customSection, rulesSection].join(
