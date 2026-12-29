@@ -9,7 +9,7 @@ export class DatabaseUnavailableError extends Error {
   }
 }
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const globalForDb = globalThis as unknown as {
   pgPool?: Pool;
@@ -92,6 +92,15 @@ async function runSchemaAndSeed(): Promise<void> {
       data JSONB NOT NULL,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS token_rate_limits (
+      id SERIAL PRIMARY KEY,
+      ip TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_token_rate_limits_ip_created
+      ON token_rate_limits (ip, created_at DESC);
 
     CREATE SEQUENCE IF NOT EXISTS call_number_seq START WITH 1;
   `);

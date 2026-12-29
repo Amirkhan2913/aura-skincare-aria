@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { apiErrorResponse } from "@/lib/api-errors";
 import { ensureDbReady } from "@/lib/db";
 import { LIVE_MODEL, buildLiveConnectConfig } from "@/lib/live-config";
+import { enforceTokenRateLimit, extractClientIp } from "@/lib/rate-limit";
 import { normalizeVoiceSettings } from "@/lib/settings-schema";
 import { VoiceSettings } from "@/lib/types";
 
@@ -30,6 +31,24 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "callId is required to mint a session token.", code: "INVALID_INPUT" },
         { status: 400 }
+      );
+    }
+
+    const clientIp = extractClientIp(request.headers);
+    const rateLimit = await enforceTokenRateLimit(clientIp);
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        {
+          error: `Too many call starts (${rateLimit.limit} per ${rateLimit.window}). Please wait ${rateLimit.retryAfterSeconds}s and try again.`,
+          code: "RATE_LIMIT",
+          retryAfterSeconds: rateLimit.retryAfterSeconds,
+        },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(rateLimit.retryAfterSeconds),
+          },
+        }
       );
     }
 

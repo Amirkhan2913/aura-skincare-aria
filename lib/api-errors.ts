@@ -16,8 +16,13 @@ export function apiErrorResponse(err: unknown, fallbackMessage: string) {
   if (
     lower.includes("connect") ||
     lower.includes("econnrefused") ||
+    lower.includes("econnreset") ||
+    lower.includes("etimedout") ||
+    lower.includes("enotfound") ||
     lower.includes("timeout") ||
     lower.includes("password authentication") ||
+    lower.includes("postgres") ||
+    lower.includes("relation ") ||
     lower.includes("database")
   ) {
     return NextResponse.json(
