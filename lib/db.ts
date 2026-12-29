@@ -9,9 +9,12 @@ export class DatabaseUnavailableError extends Error {
   }
 }
 
+const SCHEMA_VERSION = 2;
+
 const globalForDb = globalThis as unknown as {
   pgPool?: Pool;
   dbInitialized?: Promise<void>;
+  dbSchemaVersion?: number;
 };
 
 export function getPool(): Pool {
@@ -136,9 +139,14 @@ async function seedOrdersOnly(pool: Pool): Promise<void> {
 
 export async function ensureDbReady(): Promise<Pool> {
   const pool = getPool();
-  if (!globalForDb.dbInitialized) {
+  if (
+    !globalForDb.dbInitialized ||
+    globalForDb.dbSchemaVersion !== SCHEMA_VERSION
+  ) {
+    globalForDb.dbSchemaVersion = SCHEMA_VERSION;
     globalForDb.dbInitialized = runSchemaAndSeed().catch((err) => {
       globalForDb.dbInitialized = undefined;
+      globalForDb.dbSchemaVersion = undefined;
       throw err;
     });
   }
