@@ -1,0 +1,206 @@
+"use client";
+
+import { AlertTriangle, BarChart3, CheckCircle2, PhoneCall, RefreshCw, UserCheck } from "lucide-react";
+import { DashboardStats } from "@/lib/types";
+
+interface ManagerDashboardProps {
+  stats: DashboardStats;
+  loading: boolean;
+  onRefresh: () => void;
+  onOpenCall: (callId: string) => void;
+}
+
+export function ManagerDashboard({
+  stats,
+  loading,
+  onRefresh,
+  onOpenCall,
+}: ManagerDashboardProps) {
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-serif-display text-2xl font-semibold text-[#1f1b18]">
+            Support Manager Dashboard
+          </h2>
+          <p className="text-xs text-[#75675a]">
+            Live operational view computed from server-verified call records.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={loading}
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#dfd3c3] bg-white px-3 py-1.5 text-xs font-medium text-[#3e342c] transition hover:bg-[#f2eadf] disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          Refresh metrics
+        </button>
+      </div>
+
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-3xl border border-[#e6dccf] bg-white/95 p-5 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-medium text-[#75675a]">
+            <span>Calls Handled</span>
+            <PhoneCall className="h-4 w-4 text-[#355240]" />
+          </div>
+          <div className="mt-2 font-serif-display text-3xl font-bold text-[#1f1b18]">
+            {stats.totalCalls}
+          </div>
+          <p className="mt-1 text-[11px] text-[#8a7a6c]">
+            Finalized support calls
+          </p>
+        </div>
+
+        <div className="rounded-3xl border border-[#e6dccf] bg-white/95 p-5 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-medium text-[#75675a]">
+            <span>Share Resolved</span>
+            <CheckCircle2 className="h-4 w-4 text-[#26573b]" />
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="font-serif-display text-3xl font-bold text-[#26573b]">
+              {stats.shareResolvedPct}%
+            </span>
+            <span className="rounded-full bg-[#edf6f0] px-2 py-0.5 font-mono text-xs font-semibold text-[#26573b]">
+              {stats.shareResolvedLabel}
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-[#8a7a6c]">
+            Excludes handed-off &amp; failed calls
+          </p>
+        </div>
+
+        <div className="rounded-3xl border border-[#e6dccf] bg-white/95 p-5 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-medium text-[#75675a]">
+            <span>Human Handoffs</span>
+            <UserCheck className="h-4 w-4 text-[#8a5818]" />
+          </div>
+          <div className="mt-2 font-serif-display text-3xl font-bold text-[#8a5818]">
+            {stats.handedOffCount}
+          </div>
+          <p className="mt-1 text-[11px] text-[#8a7a6c]">
+            Escalated with ticket summary
+          </p>
+        </div>
+
+        <div className="rounded-3xl border border-[#e6dccf] bg-white/95 p-5 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-medium text-[#75675a]">
+            <span>Needs Follow-Up</span>
+            <AlertTriangle className="h-4 w-4 text-[#9e3f32]" />
+          </div>
+          <div className="mt-2 font-serif-display text-3xl font-bold text-[#9e3f32]">
+            {stats.followupCalls.length}
+          </div>
+          <p className="mt-1 text-[11px] text-[#8a7a6c]">
+            Handed off or unresolved ({stats.unresolvedCount} unresolved)
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Top Reasons */}
+        <section className="rounded-3xl border border-[#e6dccf] bg-white/95 p-5 shadow-xs lg:col-span-5">
+          <div className="flex items-center gap-2 border-b border-[#efe7dc] pb-3">
+            <BarChart3 className="h-4 w-4 text-[#b86a5a]" />
+            <h3 className="text-sm font-semibold text-[#1f1b18]">
+              Top Contact Reasons
+            </h3>
+          </div>
+
+          {stats.topReasons.length === 0 ? (
+            <p className="mt-6 text-center text-xs text-[#8f8072]">
+              No completed calls yet.
+            </p>
+          ) : (
+            <div className="mt-4 space-y-3">
+              {stats.topReasons.map((reason) => (
+                <div key={reason.intent}>
+                  <div className="mb-1 flex items-center justify-between text-xs">
+                    <span className="font-medium text-[#2b221c]">
+                      {reason.intent}
+                    </span>
+                    <span className="font-mono text-[11px] text-[#6f6154]">
+                      {reason.count} ({reason.sharePct}%)
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#f3ece2]">
+                    <div
+                      className="h-full rounded-full bg-[#355240]"
+                      style={{ width: `${reason.sharePct}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Calls Needing Follow-Up */}
+        <section className="rounded-3xl border border-[#e6dccf] bg-white/95 p-5 shadow-xs lg:col-span-7">
+          <div className="flex items-center justify-between border-b border-[#efe7dc] pb-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-[#9e3f32]" />
+              <h3 className="text-sm font-semibold text-[#1f1b18]">
+                Calls Needing Follow-Up
+              </h3>
+            </div>
+            <span className="text-[11px] text-[#75675a]">
+              {stats.followupCalls.length} open item
+              {stats.followupCalls.length === 1 ? "" : "s"}
+            </span>
+          </div>
+
+          {stats.followupCalls.length === 0 ? (
+            <div className="mt-6 rounded-2xl border border-dashed border-[#dfd3c3] bg-[#fcf9f4] p-6 text-center text-xs text-[#75675a]">
+              {stats.totalCalls === 0
+                ? "No calls recorded yet."
+                : "All recorded calls were resolved without pending follow-up."}
+            </div>
+          ) : (
+            <div className="mt-3.5 space-y-2.5">
+              {stats.followupCalls.map((call) => {
+                const rec = call.summary_record!;
+                return (
+                  <div
+                    key={call.call_id}
+                    className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#ede4d8] bg-[#fcf9f4] p-3.5 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-semibold text-[#355240]">
+                          {call.call_id}
+                        </span>
+                        <span className="rounded-full border border-[#e3d7c6] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#5e5043]">
+                          {rec.resolution_status}
+                        </span>
+                        {rec.order_id && (
+                          <span className="font-mono text-[11px] text-[#7c461c]">
+                            {rec.order_id}
+                          </span>
+                        )}
+                        <span className="text-[11px] text-[#75675a]">
+                          • {rec.customer_intent}
+                        </span>
+                      </div>
+                      <p className="mt-1 leading-relaxed text-[#3a2f26]">
+                        {call.handoff?.summary || rec.call_summary}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenCall(call.call_id)}
+                      className="shrink-0 cursor-pointer rounded-xl border border-[#dfd3c3] bg-white px-3 py-1.5 text-xs font-medium text-[#355240] transition hover:bg-[#f2f7f4]"
+                    >
+                      Inspect call
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

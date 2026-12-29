@@ -8,6 +8,7 @@ import { buildAriaSystemInstruction } from "@/lib/prompt";
 import {
   CallAgentState,
   HandoffRecord,
+  StoredCallRecord,
   TranscriptEntry,
   VoiceSettings,
 } from "@/lib/types";
@@ -43,6 +44,7 @@ export interface LiveVoiceControllerCallbacks {
   onTranscriptChange: (entries: TranscriptEntry[]) => void;
   onHandoff: (handoff: HandoffRecord) => void;
   onOrdersMutated: () => void;
+  onCallFinalized?: (call: StoredCallRecord) => void;
   onError: (message: string) => void;
   onMicLevel?: (rms: number) => void;
 }
@@ -66,7 +68,51 @@ export class LiveVoiceController {
   private endAfterGoodbyeDrains = false;
   private closing = false;
   private errorReported = false;
+  private beaconSent = false;
   private activeSettings: VoiceSettings | null = null;
+  private syncTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private readonly handlePageClose = (): void => {
+    if (!this.callId || this.closing || this.beaconSent) return;
+    this.beaconSent = true;
+    const payload = JSON.stringify({
+      callId: this.callId,
+      transcript: this.transcript,
+      voice_settings: this.activeSettings,
+      abandoned: true,
+    });
+    if (typeof navigator !== "undefined" && navigator.sendBeacon) {
+      navigator.sendBeacon(
+        "/api/calls/end",
+        new Blob([payload], { type: "application/json" })
+      );
+    }
+  };
+
+  private scheduleTranscriptSync(immediate = false): void {
+    if (!this.callId || this.closing) return;
+    if (this.syncTimer) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
+    }
+    const push = () => {
+      if (!this.callId || this.closing) return;
+      void fetch("/api/calls/transcript", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          callId: this.callId,
+          transcript: this.transcript,
+          voice_settings: this.activeSettings,
+        }),
+      }).catch(() => {});
+    };
+    if (immediate) {
+      push();
+    } else {
+      this.syncTimer = setTimeout(push, 700);
+    }
+  }
 
   private userSpeakingNow = false;
   private lastVoiceActivityAt = 0;
@@ -176,6 +222,7 @@ export class LiveVoiceController {
 
     this.closing = false;
     this.errorReported = false;
+    this.beaconSent = false;
     this.activeSettings = { ...settings };
     this.transcript = [];
     this.activeCustomerEntryId = null;
@@ -255,6 +302,10 @@ export class LiveVoiceController {
 
       this.callId = startData.callId;
       this.callbacks.onCallId(this.callId);
+      if (typeof window !== "undefined") {
+        window.addEventListener("pagehide", this.handlePageClose);
+        window.addEventListener("beforeunload", this.handlePageClose);
+      }
 
       const tokenRes = await fetch("/api/token", {
         method: "POST",
@@ -471,6 +522,7 @@ export class LiveVoiceController {
     if (sc.inputTranscription?.text) {
       this.silenceTimer?.markUserActivity();
       this.appendCustomerText(sc.inputTranscription.text);
+      this.scheduleTranscriptSync(false);
       if (!this.userSpeakingNow) {
         this.lastUserSpeechEndedAt = performance.now();
         this.awaitingResponseLatency = true;
@@ -506,6 +558,7 @@ export class LiveVoiceController {
     if (sc.outputTranscription?.text) {
       this.activeCustomerEntryId = null;
       this.appendAriaText(sc.outputTranscription.text);
+      this.scheduleTranscriptSync(false);
     }
 
     if (sc.turnComplete) {
@@ -513,6 +566,7 @@ export class LiveVoiceController {
       this.turnCompleteArrived = true;
       this.activeAriaEntryId = null;
       this.currentTurnResponseTimeMs = undefined;
+      this.scheduleTranscriptSync(true);
 
       if (!this.playback?.isPlaying()) {
         if (this.endAfterGoodbyeDrains) {
@@ -557,11 +611,21 @@ export class LiveVoiceController {
     }
 
     this.activeSettings = { ...nextSettings };
+    this.scheduleTranscriptSync(true);
   }
 
   async endCall(reasonNote?: string): Promise<void> {
     if (this.closing) return;
     this.closing = true;
+
+    if (this.syncTimer) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pagehide", this.handlePageClose);
+      window.removeEventListener("beforeunload", this.handlePageClose);
+    }
 
     if (reasonNote) {
       this.addSystemLine(reasonNote);
@@ -586,20 +650,33 @@ export class LiveVoiceController {
     }
 
     const finishedCallId = this.callId;
+    const finalSettings = this.activeSettings;
     this.callId = null;
     this.isToolCallPending = false;
     this.pendingToolIds.clear();
     this.setState("idle");
 
     if (finishedCallId) {
-      await fetch("/api/calls/end", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          callId: finishedCallId,
-          transcript: this.transcript,
-        }),
-      }).catch(() => {});
+      try {
+        const res = await fetch("/api/calls/end", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            callId: finishedCallId,
+            transcript: this.transcript,
+            voice_settings: finalSettings,
+            abandoned: false,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { call?: StoredCallRecord };
+          if (data.call) {
+            this.callbacks.onCallFinalized?.(data.call);
+          }
+        }
+      } catch {
+        // Best-effort save
+      }
     }
   }
 }
