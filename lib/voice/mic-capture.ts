@@ -40,7 +40,13 @@ export class MicCapture {
   private context: AudioContext | null = null;
   private workletNode: AudioWorkletNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
+  private analyserNode: AnalyserNode | null = null;
+  private analyserSilentGain: GainNode | null = null;
   private workletUrl: string | null = null;
+
+  getAnalyserNode(): AnalyserNode | null {
+    return this.analyserNode;
+  }
 
   async start(onChunk: (chunk: MicChunk) => void): Promise<void> {
     if (
@@ -109,9 +115,27 @@ export class MicCapture {
     this.sourceNode.connect(this.workletNode);
     this.workletNode.connect(silentGain);
     silentGain.connect(context.destination);
+
+    // Parallel side-tap AnalyserNode so mic capture -> worklet timing is untouched
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.65;
+    const analyserGain = context.createGain();
+    analyserGain.gain.value = 0;
+    this.sourceNode.connect(analyser);
+    analyser.connect(analyserGain);
+    analyserGain.connect(context.destination);
+    this.analyserNode = analyser;
+    this.analyserSilentGain = analyserGain;
   }
 
   stop(): void {
+    this.analyserNode?.disconnect();
+    this.analyserNode = null;
+
+    this.analyserSilentGain?.disconnect();
+    this.analyserSilentGain = null;
+
     this.workletNode?.disconnect();
     this.workletNode = null;
 

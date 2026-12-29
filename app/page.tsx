@@ -34,7 +34,6 @@ export default function HomePage() {
 
   const [agentState, setAgentState] = useState<CallAgentState>("idle");
   const [callId, setCallId] = useState<string | null>(null);
-  const [micLevel, setMicLevel] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
   const [handoffs, setHandoffs] = useState<HandoffRecord[]>([]);
@@ -248,6 +247,11 @@ export default function HomePage() {
     }
   }, [showToast]);
 
+  const getAnalysers = useCallback(
+    () => controllerRef.current?.getAnalysers() ?? { mic: null, playback: null },
+    []
+  );
+
   const handleStartCall = useCallback(async () => {
     setError(null);
     setHandoffs([]);
@@ -268,7 +272,6 @@ export default function HomePage() {
       },
       onSettingsToast: showToast,
       onError: setError,
-      onMicLevel: setMicLevel,
     });
 
     controllerRef.current = controller;
@@ -277,7 +280,6 @@ export default function HomePage() {
 
   const handleEndCall = useCallback(async () => {
     await controllerRef.current?.endCall("Call ended by user.");
-    setMicLevel(0);
     void fetchOrders();
     void fetchCalls();
   }, [fetchCalls, fetchOrders]);
@@ -399,7 +401,7 @@ export default function HomePage() {
             <CallControls
               agentState={agentState}
               callId={callId}
-              micLevel={micLevel}
+              getAnalysers={getAnalysers}
               error={error}
               onStartCall={handleStartCall}
               onEndCall={handleEndCall}

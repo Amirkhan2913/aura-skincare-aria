@@ -83,7 +83,9 @@ export type LiveSessionHandle = Pick<
   | "sendToolResponse"
 >;
 
-export type MicCaptureHandle = Pick<MicCapture, "start" | "stop">;
+export type MicCaptureHandle = Pick<MicCapture, "start" | "stop"> & {
+  getAnalyserNode?: () => AnalyserNode | null;
+};
 
 export type PlaybackHandle = Pick<
   AudioPlaybackQueue,
@@ -94,7 +96,9 @@ export type PlaybackHandle = Pick<
   | "clear"
   | "dispose"
   | "isPlaying"
->;
+> & {
+  getAnalyserNode?: () => AnalyserNode | null;
+};
 
 export interface LiveConnectCallbacks {
   onopen: () => void;
@@ -230,6 +234,16 @@ export class LiveVoiceController {
           callbacks: cb,
         });
       });
+  }
+
+  getAnalysers(): {
+    mic: AnalyserNode | null;
+    playback: AnalyserNode | null;
+  } {
+    return {
+      mic: this.mic?.getAnalyserNode?.() ?? null,
+      playback: this.playback?.getAnalyserNode?.() ?? null,
+    };
   }
 
   private setState(next: CallAgentState): void {

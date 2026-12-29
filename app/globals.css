@@ -24,6 +24,43 @@ body {
   font-family: var(--font-serif), Georgia, "Times New Roman", serif;
 }
 
+@keyframes aura-ring-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes aura-dot-pulse {
+  0%,
+  80%,
+  100% {
+    transform: scale(0.7);
+    opacity: 0.35;
+  }
+  40% {
+    transform: scale(1.1);
+    opacity: 1;
+  }
+}
+
+.aura-connecting-ring {
+  animation: aura-ring-rotate 2.4s linear infinite;
+}
+
+.aura-thinking-dot {
+  animation: aura-dot-pulse 1.3s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aura-connecting-ring,
+  .aura-thinking-dot {
+    animation: none !important;
+  }
+}
+
 /* Soft botanical scrollbar */
 ::-webkit-scrollbar {
   width: 6px;

@@ -24,6 +24,8 @@ function applyEdgeFadeIn(samples: Float32Array, fadeSamples = 64): void {
 
 export class AudioPlaybackQueue {
   private context: AudioContext | null = null;
+  private analyserNode: AnalyserNode | null = null;
+  private analyserSink: GainNode | null = null;
   private nextStartTime = 0;
   private activeSources = new Set<AudioBufferSourceNode>();
   private onDrainCallback?: () => void;
@@ -45,14 +47,30 @@ export class AudioPlaybackQueue {
 
   private ensureContext(): AudioContext {
     if (!this.context) {
-      this.context = new AudioContext({
+      const ctx = new AudioContext({
         sampleRate: GEMINI_OUTPUT_SAMPLE_RATE,
       });
+      this.context = ctx;
+
+      // Parallel silent side-tap so source -> destination scheduling/timing is completely unchanged
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.6;
+      const sink = ctx.createGain();
+      sink.gain.value = 0;
+      analyser.connect(sink);
+      sink.connect(ctx.destination);
+      this.analyserNode = analyser;
+      this.analyserSink = sink;
     }
     if (this.context.state === "suspended") {
       void this.context.resume();
     }
     return this.context;
+  }
+
+  getAnalyserNode(): AnalyserNode | null {
+    return this.analyserNode;
   }
 
   async prepare(): Promise<void> {
@@ -101,6 +119,9 @@ export class AudioPlaybackQueue {
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(ctx.destination);
+    if (this.analyserNode) {
+      source.connect(this.analyserNode);
+    }
 
     const speed = this.activeStretcher?.getSpeed() ?? this.pendingSpeed;
     const leadSec = speed > 1.05 ? 0.08 : 0.015;
@@ -221,6 +242,10 @@ export class AudioPlaybackQueue {
 
   dispose(): void {
     this.clear();
+    this.analyserNode?.disconnect();
+    this.analyserNode = null;
+    this.analyserSink?.disconnect();
+    this.analyserSink = null;
     if (this.context) {
       void this.context.close().catch(() => {});
       this.context = null;
