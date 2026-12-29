@@ -49,7 +49,8 @@ export class PostgresToolRepository implements ToolRepository {
              WHEN verified_orders @> to_jsonb($2::text) THEN verified_orders
              ELSE verified_orders || to_jsonb($2::text)
            END,
-           last_order_id = $2
+           last_order_id = $2,
+           updated_at = NOW()
        WHERE call_id = $1`,
       [callId, orderId]
     );
@@ -79,7 +80,8 @@ export class PostgresToolRepository implements ToolRepository {
     await pool.query(
       `UPDATE calls
        SET handed_off_to_human = TRUE,
-           last_order_id = COALESCE($2, last_order_id)
+           last_order_id = COALESCE($2, last_order_id),
+           updated_at = NOW()
        WHERE call_id = $1`,
       [input.callId, input.orderId]
     );
@@ -107,7 +109,8 @@ export class PostgresToolRepository implements ToolRepository {
              WHEN tools_used @> to_jsonb($2::text) THEN tools_used
              ELSE tools_used || to_jsonb($2::text)
            END,
-           tool_logs = tool_logs || jsonb_build_array($3::jsonb)
+           tool_logs = tool_logs || jsonb_build_array($3::jsonb),
+           updated_at = NOW()
        WHERE call_id = $1`,
       [input.callId, input.toolName, JSON.stringify(logEntry)]
     );

@@ -59,6 +59,7 @@ async function runSchemaAndSeed(): Promise<void> {
       call_id TEXT PRIMARY KEY,
       started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       ended_at TIMESTAMPTZ,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       status TEXT NOT NULL DEFAULT 'active',
       verified_orders JSONB NOT NULL DEFAULT '[]'::jsonb,
       tools_used JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -69,6 +70,9 @@ async function runSchemaAndSeed(): Promise<void> {
       transcript JSONB NOT NULL DEFAULT '[]'::jsonb,
       summary_record JSONB
     );
+
+    ALTER TABLE calls
+      ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
     CREATE TABLE IF NOT EXISTS handoffs (
       id SERIAL PRIMARY KEY,
