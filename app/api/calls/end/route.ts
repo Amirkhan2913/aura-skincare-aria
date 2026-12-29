@@ -1,14 +1,23 @@
 import { NextResponse } from "next/server";
 import { apiErrorResponse } from "@/lib/api-errors";
-import { ensureDbReady } from "@/lib/db";
-import { TranscriptEntry } from "@/lib/types";
+import { finalizeCallSession } from "@/lib/call-finalizer";
+import { TranscriptEntry, VoiceSettings } from "@/lib/types";
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json().catch(() => ({}))) as {
-      callId?: string;
-      transcript?: TranscriptEntry[];
-    };
+    // Parse raw text so navigator.sendBeacon (application/json or text/plain) always works
+    const rawText = await request.text().catch(() => "");
+    let body: {
+      callId?: unknown;
+      transcript?: unknown;
+      voice_settings?: Partial<VoiceSettings>;
+      abandoned?: unknown;
+    } = {};
+    try {
+      body = rawText ? (JSON.parse(rawText) as typeof body) : {};
+    } catch {
+      body = {};
+    }
 
     const callId = typeof body.callId === "string" ? body.callId.trim() : "";
     if (!callId) {
@@ -18,27 +27,25 @@ export async function POST(request: Request) {
       );
     }
 
-    const transcript = Array.isArray(body.transcript) ? body.transcript : [];
-    const pool = await ensureDbReady();
+    const transcript = Array.isArray(body.transcript)
+      ? (body.transcript as TranscriptEntry[])
+      : undefined;
 
-    const res = await pool.query(
-      `UPDATE calls
-       SET ended_at = NOW(),
-           status = 'completed',
-           transcript = $2::jsonb
-       WHERE call_id = $1
-       RETURNING call_id, started_at, ended_at, verified_orders, tools_used, tool_logs, last_order_id, handed_off_to_human, voice_settings, transcript`,
-      [callId, JSON.stringify(transcript)]
-    );
+    const { call, alreadyFinalized } = await finalizeCallSession({
+      callId,
+      transcript,
+      voiceSettings: body.voice_settings,
+      abandoned: body.abandoned === true,
+    });
 
-    if (res.rowCount === 0) {
+    if (!call) {
       return NextResponse.json(
         { error: "Call not found.", code: "CALL_NOT_FOUND" },
         { status: 404 }
       );
     }
 
-    return NextResponse.json({ call: res.rows[0] });
+    return NextResponse.json({ call, alreadyFinalized });
   } catch (err) {
     return apiErrorResponse(err, "Failed to end call session.");
   }
