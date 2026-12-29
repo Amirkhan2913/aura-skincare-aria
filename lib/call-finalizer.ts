@@ -63,8 +63,8 @@ async function fetchCallById(callId: string): Promise<StoredCallRecord | null> {
 
 /**
  * Idempotently finalizes a call session and generates a single post-call record.
- * Concurrent or repeated calls to /api/calls/end will never trigger a second
- * summary or create duplicate rows.
+ * Claims rows that are active, completed without a summary (e.g. legacy/failed runs),
+ * or stuck in 'finalizing' for more than 30 seconds.
  */
 export async function finalizeCallSession(input: {
   callId: string;
@@ -80,7 +80,6 @@ export async function finalizeCallSession(input: {
     ? JSON.stringify(normalizeVoiceSettings(input.voiceSettings))
     : null;
 
-  // Atomically claim the transition active -> finalizing so only one caller runs Flash
   const claimRes = await pool.query<DbCallRow>(
     `UPDATE calls
      SET status = 'finalizing',
@@ -92,13 +91,17 @@ export async function finalizeCallSession(input: {
            ELSE transcript
          END,
          voice_settings = COALESCE($3::jsonb, voice_settings)
-     WHERE call_id = $1 AND status = 'active'
+     WHERE call_id = $1
+       AND (
+         status = 'active'
+         OR (status = 'completed' AND summary_record IS NULL)
+         OR (status = 'finalizing' AND updated_at < NOW() - INTERVAL '30 seconds')
+       )
      RETURNING *`,
     [input.callId, transcriptParam, settingsParam]
   );
 
   if (claimRes.rowCount === 0) {
-    // Either missing, already completed, or another concurrent request is finalizing
     for (let attempt = 0; attempt < 12; attempt++) {
       const existing = await fetchCallById(input.callId);
       if (!existing) {
@@ -165,28 +168,31 @@ export async function finalizeCallSession(input: {
 }
 
 /**
- * Finds active calls that stopped sending updates (e.g. tab crash or dropped network)
- * and finalizes them so they appear in history and the manager dashboard.
+ * Finalizes both:
+ * 1) calls already marked 'completed' that lack a summary_record (legacy/failed saves),
+ * 2) stale 'active' calls whose heartbeat stopped (abandoned tab/network drop), and
+ * 3) stuck 'finalizing' calls older than 30 seconds.
  */
 export async function finalizeAbandonedCalls(
-  staleAfterSeconds = 180
+  staleAfterSeconds = 120
 ): Promise<number> {
   const pool = await ensureDbReady();
-  const staleRes = await pool.query<{ call_id: string }>(
-    `SELECT call_id
+  const pendingRes = await pool.query<{ call_id: string; status: string }>(
+    `SELECT call_id, status
      FROM calls
-     WHERE status = 'active'
-       AND updated_at < NOW() - ($1::int * INTERVAL '1 second')
+     WHERE (status = 'completed' AND summary_record IS NULL)
+        OR (status = 'active' AND updated_at < NOW() - ($1::int * INTERVAL '1 second'))
+        OR (status = 'finalizing' AND updated_at < NOW() - INTERVAL '30 seconds')
      ORDER BY started_at ASC
-     LIMIT 10`,
+     LIMIT 25`,
     [staleAfterSeconds]
   );
 
   let finalizedCount = 0;
-  for (const row of staleRes.rows) {
+  for (const row of pendingRes.rows) {
     const res = await finalizeCallSession({
       callId: row.call_id,
-      abandoned: true,
+      abandoned: row.status === "active",
     });
     if (res.call && !res.alreadyFinalized) {
       finalizedCount++;
@@ -196,7 +202,7 @@ export async function finalizeAbandonedCalls(
 }
 
 export async function listCallsWithHandoffs(): Promise<StoredCallRecord[]> {
-  await finalizeAbandonedCalls(180);
+  await finalizeAbandonedCalls(120);
 
   const pool = await ensureDbReady();
   const res = await pool.query<
@@ -239,16 +245,23 @@ export async function getCallDetailById(
   const existing = await fetchCallById(callId);
   if (!existing) return null;
 
-  // If caller inspects an abandoned active call that's stale, finalize it on read
-  if (existing.status === "active" && existing.updated_at) {
-    const ageMs = Date.now() - new Date(existing.updated_at).getTime();
-    if (ageMs > 180_000) {
-      const finalized = await finalizeCallSession({
-        callId: existing.call_id,
-        abandoned: true,
-      });
-      return finalized.call;
-    }
+  const needsBackfill =
+    existing.status === "completed" && !existing.summary_record;
+  const isStaleActive =
+    existing.status === "active" &&
+    existing.updated_at &&
+    Date.now() - new Date(existing.updated_at).getTime() > 120_000;
+  const isStuckFinalizing =
+    existing.status === "finalizing" &&
+    existing.updated_at &&
+    Date.now() - new Date(existing.updated_at).getTime() > 30_000;
+
+  if (needsBackfill || isStaleActive || isStuckFinalizing) {
+    const finalized = await finalizeCallSession({
+      callId: existing.call_id,
+      abandoned: Boolean(isStaleActive),
+    });
+    return finalized.call;
   }
 
   return existing;
