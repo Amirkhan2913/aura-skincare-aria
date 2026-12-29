@@ -2,6 +2,7 @@
 
 import { AlertTriangle, Clock, RefreshCw } from "lucide-react";
 import { CallRecordDetail } from "@/components/CallRecordDetail";
+import { formatDisplayDateTime, formatIntentLabel } from "@/lib/format";
 import { StoredCallRecord } from "@/lib/types";
 
 interface CallHistoryProps {
@@ -13,10 +14,26 @@ interface CallHistoryProps {
   onRefresh: () => void;
 }
 
-function statusPill(status: string | undefined): string {
-  if (status === "RESOLVED") return "bg-[#edf6f0] text-[#26573b] border-[#c8e3d2]";
-  if (status === "HANDED_OFF") return "bg-[#fdf6ea] text-[#8a5818] border-[#eed6b0]";
-  return "bg-[#fdf0ee] text-[#9e3f32] border-[#efc7c0]";
+function historyLifecycleBadge(call: StoredCallRecord): {
+  label: string;
+  className: string;
+} {
+  if (call.status === "active" || call.status === "finalizing") {
+    return {
+      label: "Active",
+      className: "bg-[#fdf6ea] text-[#8a5818] border-[#eed6b0]",
+    };
+  }
+  if (call.summary_record?.summary_failed || call.status === "failed") {
+    return {
+      label: "Failed",
+      className: "bg-[#fdf0ee] text-[#9e3f32] border-[#efc7c0]",
+    };
+  }
+  return {
+    label: "Completed",
+    className: "bg-[#edf6f0] text-[#26573b] border-[#c8e3d2]",
+  };
 }
 
 export function CallHistory({
@@ -72,6 +89,7 @@ export function CallHistory({
             {calls.map((call) => {
               const selected = selectedCall?.call_id === call.call_id;
               const rec = call.summary_record;
+              const badge = historyLifecycleBadge(call);
               return (
                 <button
                   key={call.call_id}
@@ -90,23 +108,21 @@ export function CallHistory({
                       </span>
                       {rec?.needs_followup && (
                         <AlertTriangle
-                          className="h-3.5 w-3.5 text-[#9e3f32]"
+                          className="h-3.5 w-3.5 text-[#8a5818]"
                           aria-label="Needs follow-up"
                         />
                       )}
                     </div>
                     <span
-                      className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusPill(
-                        rec?.resolution_status
-                      )}`}
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.className}`}
                     >
-                      {rec?.resolution_status ?? call.status.toUpperCase()}
+                      {badge.label}
                     </span>
                   </div>
 
                   <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#2b221c]">
                     <span className="font-medium">
-                      {rec?.customer_intent ?? "IN_PROGRESS"}
+                      {formatIntentLabel(rec?.customer_intent)}
                     </span>
                     {rec?.order_id && (
                       <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#5e5043]">
@@ -115,14 +131,14 @@ export function CallHistory({
                     )}
                     {rec?.language && (
                       <span className="text-[11px] text-[#7c6e60]">
-                        • {rec.language}
+                        • {rec.language === "OTHER" ? "Other" : rec.language}
                       </span>
                     )}
                   </div>
 
                   <div className="mt-1.5 flex items-center gap-1 text-[10px] text-[#8f8072]">
                     <Clock className="h-3 w-3" />
-                    <span>{new Date(call.started_at).toLocaleString()}</span>
+                    <span>{formatDisplayDateTime(call.started_at)}</span>
                   </div>
                 </button>
               );

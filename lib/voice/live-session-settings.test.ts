@@ -16,8 +16,9 @@ describe("LiveVoiceController.updateSettingsLive", () => {
     vi.unstubAllGlobals();
   });
 
-  it("debounces rapid slider drags so transcript matches final settled speed (1.10x, not intermediate 1.30x) even when tone also changes", () => {
+  it("debounces rapid slider drags so toast matches final settled speed (1.10x, not 1.30x) and keeps transcript clean", () => {
     let latestTranscript: TranscriptEntry[] = [];
+    const toasts: string[] = [];
     const controller = new LiveVoiceController({
       onCallId: () => {},
       onStateChange: () => {},
@@ -26,6 +27,7 @@ describe("LiveVoiceController.updateSettingsLive", () => {
       },
       onHandoff: () => {},
       onOrdersMutated: () => {},
+      onSettingsToast: (msg) => toasts.push(msg),
       onError: () => {},
     });
 
@@ -53,17 +55,17 @@ describe("LiveVoiceController.updateSettingsLive", () => {
       tone: "Empathetic",
     });
 
-    // Playback speed updated immediately to final 1.10
     expect(mockSetSpeed).toHaveBeenLastCalledWith(1.1);
-    // Nothing logged mid-drag
-    expect(latestTranscript).toHaveLength(0);
+    expect(toasts).toHaveLength(0);
 
     vi.advanceTimersByTime(260);
 
     expect(mockSendContextUpdate).toHaveBeenCalledTimes(1);
-    expect(latestTranscript).toHaveLength(1);
-    expect(latestTranscript[0].text).toContain("1.10x");
-    expect(latestTranscript[0].text).not.toContain("1.30x");
-    expect(latestTranscript[0].text).toContain("Empathetic");
+    // Toast shows settled settings; transcript remains free of settings-updated noise
+    expect(latestTranscript).toHaveLength(0);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toContain("1.10x");
+    expect(toasts[0]).not.toContain("1.30x");
+    expect(toasts[0]).toContain("Empathetic");
   });
 });

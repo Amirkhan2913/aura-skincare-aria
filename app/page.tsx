@@ -1,6 +1,6 @@
 "use client";
 
-import { BarChart3, History, Leaf, Mic, ShieldCheck } from "lucide-react";
+import { BarChart3, Check, History, Leaf, Mic, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CallControls } from "@/components/CallControls";
 import { CallHistory } from "@/components/CallHistory";
@@ -40,6 +40,7 @@ export default function HomePage() {
   const [handoffs, setHandoffs] = useState<HandoffRecord[]>([]);
   const [latestCompletedCall, setLatestCompletedCall] =
     useState<StoredCallRecord | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const [settings, setSettings] = useState<VoiceSettings>(DEFAULT_VOICE_SETTINGS);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -59,6 +60,19 @@ export default function HomePage() {
 
   const controllerRef = useRef<LiveVoiceController | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const userEditedSettingsRef = useRef(false);
+
+  const showToast = useCallback((message: string) => {
+    setToastMessage(message);
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3500);
+  }, []);
 
   const fetchOrders = useCallback(async () => {
     try {
@@ -140,9 +154,9 @@ export default function HomePage() {
 
     fetch("/api/settings", { cache: "no-store" })
       .then(async (res) => {
-        if (!res.ok) return;
+        if (!res.ok || userEditedSettingsRef.current) return;
         const data = (await res.json()) as { settings?: VoiceSettings };
-        if (data.settings) {
+        if (data.settings && !userEditedSettingsRef.current) {
           const normalized = normalizeVoiceSettings(data.settings);
           setSettings(normalized);
           try {
@@ -158,11 +172,13 @@ export default function HomePage() {
   useEffect(() => {
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       void controllerRef.current?.endCall();
     };
   }, []);
 
   const handleSettingsChange = useCallback((rawNext: VoiceSettings) => {
+    userEditedSettingsRef.current = true;
     const next = normalizeVoiceSettings(rawNext);
     setSettings(next);
     setSettingsError(null);
@@ -199,6 +215,7 @@ export default function HomePage() {
   }, []);
 
   const handleResetSettings = useCallback(async () => {
+    userEditedSettingsRef.current = true;
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
     }
@@ -215,6 +232,7 @@ export default function HomePage() {
     }
 
     controllerRef.current?.updateSettingsLive(DEFAULT_VOICE_SETTINGS);
+    showToast("Settings reset to default.");
 
     setSavingSettings(true);
     try {
@@ -228,7 +246,7 @@ export default function HomePage() {
     } finally {
       setSavingSettings(false);
     }
-  }, []);
+  }, [showToast]);
 
   const handleStartCall = useCallback(async () => {
     setError(null);
@@ -248,13 +266,14 @@ export default function HomePage() {
         setSelectedCallId(completedCall.call_id);
         void fetchCalls();
       },
+      onSettingsToast: showToast,
       onError: setError,
       onMicLevel: setMicLevel,
     });
 
     controllerRef.current = controller;
     await controller.startCall(settings);
-  }, [fetchCalls, fetchOrders, settings]);
+  }, [fetchCalls, fetchOrders, settings, showToast]);
 
   const handleEndCall = useCallback(async () => {
     await controllerRef.current?.endCall("Call ended by user.");
@@ -274,12 +293,13 @@ export default function HomePage() {
       }
       setDbError(null);
       await fetchOrders();
+      showToast("Demo orders restored.");
     } catch {
       setDbError("Network error while resetting demo data.");
     } finally {
       setResetting(false);
     }
-  }, [fetchOrders]);
+  }, [fetchOrders, showToast]);
 
   const dashboardStats = useMemo(
     () => serverDashboard ?? computeDashboardStats(calls),
@@ -287,36 +307,30 @@ export default function HomePage() {
   );
 
   return (
-    <main className="mx-auto max-w-6xl px-4 py-7 sm:px-6 lg:px-8">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-[#e4d9ca] pb-5">
-        <div className="flex items-center gap-3.5">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#355240] to-[#4c6f59] text-[#faf6f0] shadow-sm">
-            <Leaf className="h-5 w-5" />
+    <main className="mx-auto max-w-6xl px-4 py-3.5 sm:px-6 lg:px-8">
+      <header className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[#e4d9ca] pb-3">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#355240] to-[#4c6f59] text-[#faf6f0] shadow-xs">
+            <Leaf className="h-4 w-4" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-semibold tracking-[0.18em] text-[#b86a5a] uppercase">
-                Aura Skincare
-              </span>
-              <span className="text-[#c9bba9]">•</span>
-              <span className="text-[11px] font-medium text-[#6f6154]">
-                Botanical Care Concierge
-              </span>
-            </div>
-            <h1 className="font-serif-display text-3xl font-semibold tracking-tight text-[#1f1b18] sm:text-4xl">
-              Aria Voice Support Studio
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h1 className="font-serif-display text-xl font-semibold tracking-tight text-[#1f1b18] sm:text-2xl">
+              Aria Voice Studio
             </h1>
+            <span className="text-[11px] font-semibold tracking-[0.14em] text-[#b86a5a] uppercase">
+              Aura Skincare
+            </span>
           </div>
         </div>
 
         <nav
           aria-label="Primary workspace views"
-          className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[#e3d7c6] bg-white/85 p-1 shadow-2xs"
+          className="flex flex-wrap items-center gap-1 rounded-2xl border border-[#e3d7c6] bg-white/85 p-1 shadow-2xs"
         >
           <button
             type="button"
             onClick={() => setActiveTab("studio")}
-            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
               activeTab === "studio"
                 ? "bg-[#355240] text-[#faf6f0]"
                 : "text-[#52463c] hover:bg-[#f6efe6]"
@@ -331,7 +345,7 @@ export default function HomePage() {
               setActiveTab("history");
               void fetchCalls();
             }}
-            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
               activeTab === "history"
                 ? "bg-[#355240] text-[#faf6f0]"
                 : "text-[#52463c] hover:bg-[#f6efe6]"
@@ -355,7 +369,7 @@ export default function HomePage() {
               setActiveTab("dashboard");
               void fetchCalls();
             }}
-            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
               activeTab === "dashboard"
                 ? "bg-[#355240] text-[#faf6f0]"
                 : "text-[#52463c] hover:bg-[#f6efe6]"
@@ -367,10 +381,21 @@ export default function HomePage() {
         </nav>
       </header>
 
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-2xl border border-[#c8e3d2] bg-[#edf6f0] px-4 py-2.5 text-xs font-medium text-[#26573b] shadow-lg"
+        >
+          <Check className="h-3.5 w-3.5 shrink-0" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
       {/* Keep Voice Studio mounted so switching tabs never tears down an active call */}
       <div className={activeTab === "studio" ? "block" : "hidden"}>
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="space-y-5 lg:col-span-7">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="space-y-4 lg:col-span-7">
             <CallControls
               agentState={agentState}
               callId={callId}
@@ -394,17 +419,14 @@ export default function HomePage() {
               />
             )}
 
-            <section className="rounded-3xl border border-[#e6dccf] bg-white/90 p-5 shadow-[0_12px_36px_-18px_rgba(53,42,33,0.16)] backdrop-blur">
+            <section className="rounded-3xl border border-[#e6dccf] bg-white/90 p-4 shadow-[0_12px_36px_-18px_rgba(53,42,33,0.16)] backdrop-blur">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 text-[#b86a5a]" />
                 <h3 className="text-sm font-semibold text-[#1f1b18]">
                   Aura Skincare Policies
                 </h3>
               </div>
-              <p className="mt-0.5 text-[11px] text-[#75675a]">
-                Aria answers strictly from these guardrails.
-              </p>
-              <ul className="mt-3.5 grid grid-cols-1 gap-2 text-xs text-[#54483d] sm:grid-cols-2">
+              <ul className="mt-2.5 grid grid-cols-1 gap-2 text-xs text-[#54483d] sm:grid-cols-2">
                 {AURA_POLICIES.map((p) => (
                   <li
                     key={p.topic}
@@ -420,7 +442,15 @@ export default function HomePage() {
             </section>
           </div>
 
-          <aside className="space-y-5 lg:col-span-5">
+          <aside className="space-y-4 lg:col-span-5">
+            <TestHelperBox
+              orders={orders}
+              loading={ordersLoading}
+              resetting={resetting}
+              dbError={dbError}
+              onResetDemoData={handleResetDemoData}
+            />
+
             <SettingsPanel
               settings={settings}
               callActive={agentState !== "idle"}
@@ -428,14 +458,6 @@ export default function HomePage() {
               saveError={settingsError}
               onChange={handleSettingsChange}
               onResetToDefault={() => void handleResetSettings()}
-            />
-
-            <TestHelperBox
-              orders={orders}
-              loading={ordersLoading}
-              resetting={resetting}
-              dbError={dbError}
-              onResetDemoData={handleResetDemoData}
             />
           </aside>
         </div>
@@ -461,6 +483,7 @@ export default function HomePage() {
             setActiveTab("history");
             void handleSelectHistoryCall(id);
           }}
+          onMakeTestCall={() => setActiveTab("studio")}
         />
       )}
     </main>

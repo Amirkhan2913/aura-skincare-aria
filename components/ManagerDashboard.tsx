@@ -1,6 +1,15 @@
 "use client";
 
-import { AlertTriangle, BarChart3, CheckCircle2, PhoneCall, RefreshCw, UserCheck } from "lucide-react";
+import {
+  AlertTriangle,
+  BarChart3,
+  CheckCircle2,
+  Phone,
+  PhoneCall,
+  RefreshCw,
+  UserCheck,
+} from "lucide-react";
+import { formatIntentLabel, formatResolutionLabel } from "@/lib/format";
 import { DashboardStats } from "@/lib/types";
 
 interface ManagerDashboardProps {
@@ -8,6 +17,7 @@ interface ManagerDashboardProps {
   loading: boolean;
   onRefresh: () => void;
   onOpenCall: (callId: string) => void;
+  onMakeTestCall: () => void;
 }
 
 export function ManagerDashboard({
@@ -15,7 +25,10 @@ export function ManagerDashboard({
   loading,
   onRefresh,
   onOpenCall,
+  onMakeTestCall,
 }: ManagerDashboardProps) {
+  const isEmpty = stats.totalCalls === 0;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -37,6 +50,27 @@ export function ManagerDashboard({
           Refresh metrics
         </button>
       </div>
+
+      {isEmpty && (
+        <section className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-dashed border-[#d8cbb8] bg-[#fcf9f4] p-5">
+          <div>
+            <h3 className="text-sm font-semibold text-[#1f1b18]">
+              No completed calls recorded yet
+            </h3>
+            <p className="mt-0.5 text-xs text-[#75675a]">
+              Start a short test call with Aria to populate resolution rate, top reasons, and follow-ups.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onMakeTestCall}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-[#355240] px-4 py-2.5 text-xs font-semibold text-[#faf6f0] shadow-xs transition hover:bg-[#284031]"
+          >
+            <Phone className="h-3.5 w-3.5" />
+            Make a test call
+          </button>
+        </section>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -60,14 +94,16 @@ export function ManagerDashboard({
           </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="font-serif-display text-3xl font-bold text-[#26573b]">
-              {stats.shareResolvedPct}%
+              {isEmpty ? "—" : `${stats.shareResolvedPct}%`}
             </span>
-            <span className="rounded-full bg-[#edf6f0] px-2 py-0.5 font-mono text-xs font-semibold text-[#26573b]">
-              {stats.shareResolvedLabel}
-            </span>
+            {!isEmpty && (
+              <span className="rounded-full bg-[#edf6f0] px-2 py-0.5 font-mono text-xs font-semibold text-[#26573b]">
+                {stats.shareResolvedLabel}
+              </span>
+            )}
           </div>
           <p className="mt-1 text-[11px] text-[#8a7a6c]">
-            Excludes handed-off &amp; failed calls
+            {isEmpty ? "No calls yet" : "Excludes handed-off & failed calls"}
           </p>
         </div>
 
@@ -77,7 +113,7 @@ export function ManagerDashboard({
             <UserCheck className="h-4 w-4 text-[#8a5818]" />
           </div>
           <div className="mt-2 font-serif-display text-3xl font-bold text-[#8a5818]">
-            {stats.handedOffCount}
+            {isEmpty ? "—" : stats.handedOffCount}
           </div>
           <p className="mt-1 text-[11px] text-[#8a7a6c]">
             Escalated with ticket summary
@@ -87,13 +123,15 @@ export function ManagerDashboard({
         <div className="rounded-3xl border border-[#e6dccf] bg-white/95 p-5 shadow-xs">
           <div className="flex items-center justify-between text-xs font-medium text-[#75675a]">
             <span>Needs Follow-Up</span>
-            <AlertTriangle className="h-4 w-4 text-[#9e3f32]" />
+            <AlertTriangle className="h-4 w-4 text-[#8a5818]" />
           </div>
-          <div className="mt-2 font-serif-display text-3xl font-bold text-[#9e3f32]">
-            {stats.followupCalls.length}
+          <div className="mt-2 font-serif-display text-3xl font-bold text-[#8a5818]">
+            {isEmpty ? "—" : stats.followupCalls.length}
           </div>
           <p className="mt-1 text-[11px] text-[#8a7a6c]">
-            Handed off or unresolved ({stats.unresolvedCount} unresolved)
+            {isEmpty
+              ? "Nothing pending"
+              : `Handed off or unresolved (${stats.unresolvedCount} unresolved)`}
           </p>
         </div>
       </div>
@@ -118,7 +156,7 @@ export function ManagerDashboard({
                 <div key={reason.intent}>
                   <div className="mb-1 flex items-center justify-between text-xs">
                     <span className="font-medium text-[#2b221c]">
-                      {reason.intent}
+                      {formatIntentLabel(reason.intent)}
                     </span>
                     <span className="font-mono text-[11px] text-[#6f6154]">
                       {reason.count} ({reason.sharePct}%)
@@ -140,7 +178,7 @@ export function ManagerDashboard({
         <section className="rounded-3xl border border-[#e6dccf] bg-white/95 p-5 shadow-xs lg:col-span-7">
           <div className="flex items-center justify-between border-b border-[#efe7dc] pb-3">
             <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-[#9e3f32]" />
+              <AlertTriangle className="h-4 w-4 text-[#8a5818]" />
               <h3 className="text-sm font-semibold text-[#1f1b18]">
                 Calls Needing Follow-Up
               </h3>
@@ -153,7 +191,7 @@ export function ManagerDashboard({
 
           {stats.followupCalls.length === 0 ? (
             <div className="mt-6 rounded-2xl border border-dashed border-[#dfd3c3] bg-[#fcf9f4] p-6 text-center text-xs text-[#75675a]">
-              {stats.totalCalls === 0
+              {isEmpty
                 ? "No calls recorded yet."
                 : "All recorded calls were resolved without pending follow-up."}
             </div>
@@ -172,7 +210,7 @@ export function ManagerDashboard({
                           {call.call_id}
                         </span>
                         <span className="rounded-full border border-[#e3d7c6] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#5e5043]">
-                          {rec.resolution_status}
+                          {formatResolutionLabel(rec.resolution_status)}
                         </span>
                         {rec.order_id && (
                           <span className="font-mono text-[11px] text-[#7c461c]">
@@ -180,7 +218,7 @@ export function ManagerDashboard({
                           </span>
                         )}
                         <span className="text-[11px] text-[#75675a]">
-                          • {rec.customer_intent}
+                          • {formatIntentLabel(rec.customer_intent)}
                         </span>
                       </div>
                       <p className="mt-1 leading-relaxed text-[#3a2f26]">

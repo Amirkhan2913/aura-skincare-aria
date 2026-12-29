@@ -3,6 +3,12 @@
 import { AlertTriangle, CheckCircle2, Code2, UserCheck, Wrench } from "lucide-react";
 import { useState } from "react";
 import { HandoffCard } from "@/components/HandoffCard";
+import {
+  formatDisplayDateTime,
+  formatIntentLabel,
+  formatResolutionLabel,
+  formatSentimentLabel,
+} from "@/lib/format";
 import { StoredCallRecord } from "@/lib/types";
 
 interface CallRecordDetailProps {
@@ -10,15 +16,26 @@ interface CallRecordDetailProps {
   title?: string;
 }
 
-function resolutionBadge(status: string): string {
-  switch (status) {
-    case "RESOLVED":
-      return "bg-[#edf6f0] text-[#26573b] border-[#c8e3d2]";
-    case "HANDED_OFF":
-      return "bg-[#fdf6ea] text-[#8a5818] border-[#eed6b0]";
-    default:
-      return "bg-[#fdf0ee] text-[#9e3f32] border-[#efc7c0]";
+function detailStatusBadge(call: StoredCallRecord): {
+  label: string;
+  className: string;
+} {
+  if (call.status === "active" || call.status === "finalizing") {
+    return {
+      label: "Active",
+      className: "bg-[#fdf6ea] text-[#8a5818] border-[#eed6b0]",
+    };
   }
+  if (call.summary_record?.summary_failed || call.status === "failed") {
+    return {
+      label: "Failed",
+      className: "bg-[#fdf0ee] text-[#9e3f32] border-[#efc7c0]",
+    };
+  }
+  return {
+    label: "Completed",
+    className: "bg-[#edf6f0] text-[#26573b] border-[#c8e3d2]",
+  };
 }
 
 export function CallRecordDetail({
@@ -27,6 +44,7 @@ export function CallRecordDetail({
 }: CallRecordDetailProps) {
   const [showRawJson, setShowRawJson] = useState(false);
   const summary = call.summary_record;
+  const statusBadge = detailStatusBadge(call);
 
   return (
     <section className="rounded-3xl border border-[#e6dccf] bg-white/95 p-5 shadow-[0_12px_36px_-18px_rgba(53,42,33,0.16)]">
@@ -37,26 +55,22 @@ export function CallRecordDetail({
             <span className="rounded-full border border-[#e3d7c6] bg-[#faf6f0] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#5e5043]">
               {call.call_id}
             </span>
-            {summary && (
-              <span
-                className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${resolutionBadge(
-                  summary.resolution_status
-                )}`}
-              >
-                {summary.resolution_status}
-              </span>
-            )}
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${statusBadge.className}`}
+            >
+              {statusBadge.label}
+            </span>
             {summary?.needs_followup && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#efc7c0] bg-[#fdf0ee] px-2 py-0.5 text-[10px] font-semibold text-[#9e3f32]">
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#eed6b0] bg-[#fdf6ea] px-2 py-0.5 text-[10px] font-semibold text-[#8a5818]">
                 <AlertTriangle className="h-3 w-3" />
                 Needs Follow-Up
               </span>
             )}
           </div>
           <p className="mt-1 text-[11px] text-[#75675a]">
-            Started {new Date(call.started_at).toLocaleString()}
+            Started {formatDisplayDateTime(call.started_at)}
             {call.ended_at
-              ? ` • Ended ${new Date(call.ended_at).toLocaleTimeString()}`
+              ? ` • Ended ${formatDisplayDateTime(call.ended_at)}`
               : " • Active / Finalizing"}
           </p>
         </div>
@@ -90,7 +104,16 @@ export function CallRecordDetail({
                 Intent
               </dt>
               <dd className="mt-0.5 font-semibold text-[#1f1b18]">
-                {summary.customer_intent}
+                {formatIntentLabel(summary.customer_intent)}
+              </dd>
+            </div>
+
+            <div className="rounded-2xl border border-[#ede4d8] bg-[#fcf9f4] px-3 py-2">
+              <dt className="text-[10px] font-medium uppercase text-[#8a7a6c]">
+                Outcome
+              </dt>
+              <dd className="mt-0.5 font-semibold text-[#1f1b18]">
+                {formatResolutionLabel(summary.resolution_status)}
               </dd>
             </div>
 
@@ -127,7 +150,7 @@ export function CallRecordDetail({
                 Language
               </dt>
               <dd className="mt-0.5 font-semibold text-[#1f1b18]">
-                {summary.language}
+                {summary.language === "OTHER" ? "Other" : summary.language}
               </dd>
             </div>
 
@@ -135,23 +158,13 @@ export function CallRecordDetail({
               <dt className="text-[10px] font-medium uppercase text-[#8a7a6c]">
                 Sentiment
               </dt>
-              <dd className="mt-0.5 font-semibold text-[#1f1b18]">
-                {summary.customer_sentiment}
-              </dd>
-            </div>
-
-            <div className="rounded-2xl border border-[#ede4d8] bg-[#fcf9f4] px-3 py-2">
-              <dt className="text-[10px] font-medium uppercase text-[#8a7a6c]">
-                Handed Off
-              </dt>
               <dd className="mt-0.5 flex items-center gap-1 font-semibold text-[#1f1b18]">
-                {summary.handed_off_to_human ? (
-                  <>
-                    <UserCheck className="h-3.5 w-3.5 text-[#8a5818]" />
-                    Yes
-                  </>
-                ) : (
-                  "No"
+                {formatSentimentLabel(summary.customer_sentiment)}
+                {summary.handed_off_to_human && (
+                  <UserCheck
+                    className="ml-1 h-3.5 w-3.5 text-[#8a5818]"
+                    aria-label="Handed off to human"
+                  />
                 )}
               </dd>
             </div>
@@ -175,7 +188,7 @@ export function CallRecordDetail({
               )}
             </div>
             <div className="text-[11px] text-[#75675a]">
-              Settings: {summary.voice_settings.speed}x •{" "}
+              Settings: {summary.voice_settings.speed.toFixed(2)}x •{" "}
               {summary.voice_settings.tone} •{" "}
               {summary.voice_settings.reply_length}
             </div>

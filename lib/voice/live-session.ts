@@ -46,6 +46,7 @@ export interface LiveVoiceControllerCallbacks {
   onHandoff: (handoff: HandoffRecord) => void;
   onOrdersMutated: () => void;
   onCallFinalized?: (call: StoredCallRecord) => void;
+  onSettingsToast?: (message: string) => void;
   onError: (message: string) => void;
   onMicLevel?: (rms: number) => void;
 }
@@ -646,8 +647,8 @@ export class LiveVoiceController {
         if (speedChanged) {
           parts.push(`speed ${settled.speed.toFixed(2)}x`);
         }
-        this.addSystemLine(
-          `Updated live settings (${parts.join(", ")}) — applies from next reply.`
+        this.callbacks.onSettingsToast?.(
+          `Settings updated (${parts.join(", ")}) — applies from next reply.`
         );
       }
 

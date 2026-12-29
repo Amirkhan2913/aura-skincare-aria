@@ -19,14 +19,14 @@ const STATE_STYLES: Record<
 > = {
   idle: {
     label: "Ready",
-    subtitle: "Tap Start Call and speak naturally in English, Hindi, or Hinglish.",
+    subtitle: "Click Start Call and speak naturally in English, Hindi, or Hinglish.",
     badgeClass: "bg-[#f3ece2] text-[#5e5248] border-[#e2d6c6]",
     dotClass: "bg-[#9d8e7e]",
     ringClass: "border-[#e6dccf] bg-[#f6efe6] text-[#355240]",
   },
   connecting: {
     label: "Connecting",
-    subtitle: "Opening a secure real-time voice channel with Aria...",
+    subtitle: "Opening secure real-time voice session with Aria...",
     badgeClass: "bg-amber-50 text-amber-900 border-amber-200",
     dotClass: "bg-amber-500 animate-pulse",
     ringClass: "border-amber-300 bg-amber-50 text-amber-700 animate-pulse",
@@ -73,54 +73,52 @@ export function CallControls({
   const levelNorm = Math.min(1, micLevel * 6.5);
 
   return (
-    <section className="relative overflow-hidden rounded-3xl border border-[#e6dccf] bg-white/90 p-6 shadow-[0_12px_36px_-18px_rgba(53,42,33,0.18)] backdrop-blur">
-      <div className="pointer-events-none absolute -top-12 -right-12 h-36 w-36 rounded-full bg-[#e9dfd2]/45 blur-2xl" />
-
-      <div className="relative flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
+    <section className="relative overflow-hidden rounded-3xl border border-[#e6dccf] bg-white/90 p-4 shadow-[0_12px_36px_-18px_rgba(53,42,33,0.18)] backdrop-blur">
+      <div className="relative flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
           <div
-            className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border transition-all duration-300 ${style.ringClass}`}
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border transition-all duration-300 ${style.ringClass}`}
           >
             {agentState === "speaking" ? (
-              <Volume2 className="h-6 w-6" />
+              <Volume2 className="h-5 w-5" />
             ) : agentState === "thinking" ? (
-              <Sparkles className="h-6 w-6" />
+              <Sparkles className="h-5 w-5" />
             ) : (
-              <Mic className="h-6 w-6" />
+              <Mic className="h-5 w-5" />
             )}
           </div>
 
           <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="font-serif-display text-2xl font-semibold tracking-tight text-[#1f1b18]">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-serif-display text-xl font-semibold tracking-tight text-[#1f1b18]">
                 Speak with Aria
               </h2>
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-xs font-semibold ${style.badgeClass}`}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${style.badgeClass}`}
               >
                 <span className={`h-2 w-2 rounded-full ${style.dotClass}`} />
                 {style.label}
               </span>
               {callId && (
-                <span className="rounded-full border border-[#e6dccf] bg-[#faf6f0] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#6f6154]">
+                <span className="rounded-full border border-[#e6dccf] bg-[#faf6f0] px-2 py-0.5 font-mono text-[11px] font-medium text-[#6f6154]">
                   {callId}
                 </span>
               )}
             </div>
-            <p className="mt-1 text-xs text-[#6e6156]">{style.subtitle}</p>
+            <p className="mt-0.5 text-xs text-[#6e6156]">{style.subtitle}</p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           {!isIdle && (
             <div
-              className="hidden items-end gap-1 rounded-xl border border-[#e8dfd2] bg-[#faf6f0] px-2.5 py-2 sm:flex"
+              className="hidden items-end gap-1 rounded-xl border border-[#e8dfd2] bg-[#faf6f0] px-2 py-1.5 sm:flex"
               title="Live microphone input level"
             >
               {BAR_WEIGHTS.map((weight, i) => {
                 const heightPx = Math.max(
-                  5,
-                  Math.round(5 + levelNorm * weight * 16)
+                  4,
+                  Math.round(4 + levelNorm * weight * 14)
                 );
                 return (
                   <span
@@ -137,7 +135,7 @@ export function CallControls({
             <button
               type="button"
               onClick={onStartCall}
-              className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-[#355240] px-5 py-3 text-sm font-semibold text-[#faf6f0] shadow-[0_8px_20px_-8px_rgba(53,82,64,0.65)] transition hover:-translate-y-0.5 hover:bg-[#284031] active:translate-y-0"
+              className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-[#355240] px-4 py-2.5 text-sm font-semibold text-[#faf6f0] shadow-[0_8px_20px_-8px_rgba(53,82,64,0.65)] transition hover:-translate-y-0.5 hover:bg-[#284031] active:translate-y-0"
             >
               <Phone className="h-4 w-4" />
               Start Call
@@ -146,7 +144,7 @@ export function CallControls({
             <button
               type="button"
               onClick={onEndCall}
-              className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-[#9e4c3d] px-5 py-3 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(158,76,61,0.55)] transition hover:-translate-y-0.5 hover:bg-[#873e31] active:translate-y-0"
+              className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-[#9e4c3d] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(158,76,61,0.55)] transition hover:-translate-y-0.5 hover:bg-[#873e31] active:translate-y-0"
             >
               <PhoneOff className="h-4 w-4" />
               End Call
@@ -156,8 +154,8 @@ export function CallControls({
       </div>
 
       {error && (
-        <div className="mt-4 flex items-start justify-between gap-3 rounded-2xl border border-[#ebc2b9] bg-[#fdf2f0] px-4 py-3 text-xs text-[#7d2e22]">
-          <div className="flex items-start gap-2.5">
+        <div className="mt-3 flex items-start justify-between gap-3 rounded-2xl border border-[#ebc2b9] bg-[#fdf2f0] px-3.5 py-2.5 text-xs text-[#7d2e22]">
+          <div className="flex items-start gap-2">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#b44939]" />
             <span className="leading-relaxed">{error}</span>
           </div>

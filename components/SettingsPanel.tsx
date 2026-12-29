@@ -24,18 +24,9 @@ const TONE_OPTIONS: Array<{
   value: ToneOption;
   summary: string;
 }> = [
-  {
-    value: "Friendly",
-    summary: "Warm & upbeat",
-  },
-  {
-    value: "Formal",
-    summary: "Polished & crisp",
-  },
-  {
-    value: "Empathetic",
-    summary: "Gentle & reassuring",
-  },
+  { value: "Friendly", summary: "Warm & upbeat" },
+  { value: "Formal", summary: "Polished & crisp" },
+  { value: "Empathetic", summary: "Gentle & caring" },
 ];
 
 const LANGUAGE_OPTIONS: LanguageOption[] = [
@@ -46,9 +37,16 @@ const LANGUAGE_OPTIONS: LanguageOption[] = [
 ];
 
 const LENGTH_OPTIONS: Array<{ value: ReplyLengthOption; desc: string }> = [
-  { value: "Short", desc: "1–2 concise sentences" },
-  { value: "Detailed", desc: "Thorough explanations" },
+  { value: "Short", desc: "Brief" },
+  { value: "Detailed", desc: "Full" },
 ];
+
+const SHORT_VOICE_TAG: Record<string, string> = {
+  Aoede: "Warm",
+  Kore: "Clear",
+  Despina: "Smooth",
+  Zephyr: "Bright",
+};
 
 export function SettingsPanel({
   settings,
@@ -122,18 +120,18 @@ export function SettingsPanel({
   const customLen = settings.custom_instructions.length;
 
   return (
-    <section className="rounded-3xl border border-[#e6dccf] bg-white/90 p-5 shadow-[0_12px_36px_-18px_rgba(53,42,33,0.16)] backdrop-blur">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#efe7dc] pb-3.5">
+    <section className="rounded-3xl border border-[#e6dccf] bg-white/90 p-4 shadow-[0_12px_36px_-18px_rgba(53,42,33,0.16)] backdrop-blur">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#efe7dc] pb-2.5">
         <div className="flex items-center gap-2">
           <SlidersHorizontal className="h-4 w-4 text-[#b86a5a]" />
           <div>
             <h3 className="text-sm font-semibold text-[#1f1b18]">
-              Manager Voice Control Panel
+              Voice Control Panel
             </h3>
             <p className="text-[11px] text-[#75675a]">
               {callActive
-                ? "Changes below apply from Aria's next reply unless labeled otherwise."
-                : "Customize how Aria speaks. Settings persist across refresh."}
+                ? "Changes apply from next reply (Voice: next call)."
+                : "Saved across refresh."}
             </p>
           </div>
         </div>
@@ -154,15 +152,15 @@ export function SettingsPanel({
       </div>
 
       {saveError && (
-        <div className="mt-3 rounded-xl border border-[#ebc2b9] bg-[#fdf2f0] px-3 py-2 text-xs text-[#7d2e22]">
+        <div className="mt-2.5 rounded-xl border border-[#ebc2b9] bg-[#fdf2f0] px-3 py-1.5 text-xs text-[#7d2e22]">
           {saveError}
         </div>
       )}
 
-      <div className="mt-4 space-y-4">
+      <div className="mt-3 space-y-3">
         {/* Speed */}
         <div>
-          <div className="mb-1.5 flex items-center justify-between">
+          <div className="mb-1 flex items-center justify-between">
             <label
               htmlFor="aria-speed-slider"
               className="text-xs font-semibold text-[#2d2620]"
@@ -170,7 +168,7 @@ export function SettingsPanel({
               Speed
             </label>
             <div className="flex items-center gap-2">
-              <span className="rounded-full bg-[#edf6f0] px-2 py-0.5 text-[10px] font-medium text-[#26573b]">
+              <span className="rounded-full bg-[#edf6f0] px-2 py-0.2 text-[10px] font-medium text-[#26573b]">
                 Live • Next reply
               </span>
               <span className="font-mono text-xs font-semibold text-[#355240]">
@@ -188,24 +186,19 @@ export function SettingsPanel({
             onChange={(e) =>
               onChange({ ...settings, speed: Number(e.target.value) })
             }
-            className="h-2 w-full cursor-pointer accent-[#355240]"
+            className="h-1.5 w-full cursor-pointer accent-[#355240]"
           />
-          <div className="mt-1 flex justify-between text-[10px] text-[#8f8072]">
-            <span>0.7x (Slower)</span>
-            <span>1.0x (Normal)</span>
-            <span>1.3x (Faster)</span>
-          </div>
         </div>
 
         {/* Tone */}
         <div>
-          <div className="mb-1.5 flex items-center justify-between">
+          <div className="mb-1 flex items-center justify-between">
             <span className="text-xs font-semibold text-[#2d2620]">Tone</span>
-            <span className="rounded-full bg-[#edf6f0] px-2 py-0.5 text-[10px] font-medium text-[#26573b]">
+            <span className="rounded-full bg-[#edf6f0] px-2 py-0.2 text-[10px] font-medium text-[#26573b]">
               Live • Next reply
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-3 gap-1.5">
             {TONE_OPTIONS.map((opt) => {
               const selected = settings.tone === opt.value;
               return (
@@ -213,7 +206,7 @@ export function SettingsPanel({
                   key={opt.value}
                   type="button"
                   onClick={() => onChange({ ...settings, tone: opt.value })}
-                  className={`cursor-pointer rounded-2xl border px-2.5 py-2 text-left transition ${
+                  className={`cursor-pointer rounded-xl border px-2.5 py-1.5 text-left transition ${
                     selected
                       ? "border-[#355240] bg-[#355240] text-[#faf6f0] shadow-xs"
                       : "border-[#e6dccf] bg-[#fcf9f4] text-[#3a3129] hover:border-[#cbbba6]"
@@ -221,7 +214,7 @@ export function SettingsPanel({
                 >
                   <div className="text-xs font-semibold">{opt.value}</div>
                   <div
-                    className={`mt-0.5 text-[10px] ${
+                    className={`text-[10px] ${
                       selected ? "text-[#dbe7df]" : "text-[#7d6e60]"
                     }`}
                   >
@@ -233,17 +226,17 @@ export function SettingsPanel({
           </div>
         </div>
 
-        {/* Female Voices + Preview */}
+        {/* Female Voices 2x2 Grid */}
         <div>
-          <div className="mb-1.5 flex items-center justify-between">
+          <div className="mb-1 flex items-center justify-between">
             <span className="text-xs font-semibold text-[#2d2620]">
               Voice (Female)
             </span>
-            <span className="rounded-full border border-[#e7d6c3] bg-[#fdf6ea] px-2 py-0.5 text-[10px] font-medium text-[#8a5818]">
+            <span className="rounded-full border border-[#e7d6c3] bg-[#fdf6ea] px-2 py-0.2 text-[10px] font-medium text-[#8a5818]">
               Applies from next call
             </span>
           </div>
-          <div className="space-y-1.5">
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {FEMALE_VOICES.map((voice) => {
               const selected = settings.voice === voice.id;
               const isLoading = previewingVoice === voice.id;
@@ -251,7 +244,7 @@ export function SettingsPanel({
               return (
                 <div
                   key={voice.id}
-                  className={`flex items-center justify-between gap-2 rounded-2xl border px-3 py-2 transition ${
+                  className={`flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-1.5 transition ${
                     selected
                       ? "border-[#355240] bg-[#f2f7f4]"
                       : "border-[#e6dccf] bg-[#fcf9f4]"
@@ -260,31 +253,35 @@ export function SettingsPanel({
                   <button
                     type="button"
                     onClick={() => onChange({ ...settings, voice: voice.id })}
-                    className="flex flex-1 cursor-pointer items-center gap-2.5 text-left"
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
                   >
                     <span
-                      className={`h-3.5 w-3.5 rounded-full border-2 ${
+                      className={`h-3 w-3 shrink-0 rounded-full border-2 ${
                         selected
                           ? "border-[#355240] bg-[#355240] ring-2 ring-[#cce0d3]"
                           : "border-[#b8aa99] bg-white"
                       }`}
                     />
-                    <span className="text-xs font-medium text-[#1f1b18]">
-                      {voice.label}
+                    <span className="truncate text-xs font-medium text-[#1f1b18]">
+                      {voice.id}{" "}
+                      <span className="font-normal text-[#75675a]">
+                        • {SHORT_VOICE_TAG[voice.id] ?? ""}
+                      </span>
                     </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => void handlePreviewVoice(voice.id)}
                     disabled={isLoading}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-[#dfd3c3] bg-white px-2.5 py-1 text-[11px] font-medium text-[#3e342c] transition hover:bg-[#f6efe6] disabled:opacity-50"
+                    aria-label={`Preview ${voice.id}`}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-[#dfd3c3] bg-white px-2 py-0.5 text-[10px] font-medium text-[#3e342c] transition hover:bg-[#f6efe6] disabled:opacity-50"
                   >
                     {isLoading ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
                     ) : isPlaying ? (
-                      <Square className="h-3 w-3 fill-current text-[#9e4c3d]" />
+                      <Square className="h-2.5 w-2.5 fill-current text-[#9e4c3d]" />
                     ) : (
-                      <Play className="h-3 w-3 fill-current text-[#355240]" />
+                      <Play className="h-2.5 w-2.5 fill-current text-[#355240]" />
                     )}
                     {isPlaying ? "Stop" : "Preview"}
                   </button>
@@ -293,22 +290,22 @@ export function SettingsPanel({
             })}
           </div>
           {previewError && (
-            <p className="mt-1.5 text-[11px] text-[#9e4c3d]">{previewError}</p>
+            <p className="mt-1 text-[11px] text-[#9e4c3d]">{previewError}</p>
           )}
         </div>
 
         {/* Language & Reply length */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <div>
-            <div className="mb-1.5 flex items-center justify-between">
+            <div className="mb-1 flex items-center justify-between">
               <span className="text-xs font-semibold text-[#2d2620]">
                 Language
               </span>
-              <span className="rounded-full bg-[#edf6f0] px-2 py-0.5 text-[10px] font-medium text-[#26573b]">
+              <span className="rounded-full bg-[#edf6f0] px-1.5 py-0.2 text-[10px] font-medium text-[#26573b]">
                 Live
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-2 gap-1">
               {LANGUAGE_OPTIONS.map((lang) => {
                 const selected = settings.language === lang;
                 return (
@@ -316,7 +313,7 @@ export function SettingsPanel({
                     key={lang}
                     type="button"
                     onClick={() => onChange({ ...settings, language: lang })}
-                    className={`cursor-pointer rounded-xl border px-2 py-1.5 text-xs font-medium transition ${
+                    className={`cursor-pointer rounded-xl border px-2 py-1 text-[11px] font-medium transition ${
                       selected
                         ? "border-[#355240] bg-[#355240] text-[#faf6f0]"
                         : "border-[#e6dccf] bg-[#fcf9f4] text-[#3a3129] hover:border-[#cbbba6]"
@@ -330,15 +327,15 @@ export function SettingsPanel({
           </div>
 
           <div>
-            <div className="mb-1.5 flex items-center justify-between">
+            <div className="mb-1 flex items-center justify-between">
               <span className="text-xs font-semibold text-[#2d2620]">
                 Reply Length
               </span>
-              <span className="rounded-full bg-[#edf6f0] px-2 py-0.5 text-[10px] font-medium text-[#26573b]">
+              <span className="rounded-full bg-[#edf6f0] px-1.5 py-0.2 text-[10px] font-medium text-[#26573b]">
                 Live
               </span>
             </div>
-            <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-1 sm:grid-cols-1">
               {LENGTH_OPTIONS.map((opt) => {
                 const selected = settings.reply_length === opt.value;
                 return (
@@ -348,13 +345,15 @@ export function SettingsPanel({
                     onClick={() =>
                       onChange({ ...settings, reply_length: opt.value })
                     }
-                    className={`flex w-full cursor-pointer items-center justify-between rounded-xl border px-2.5 py-1.5 text-left transition ${
+                    className={`flex w-full cursor-pointer items-center justify-between rounded-xl border px-2.5 py-1 text-left transition ${
                       selected
                         ? "border-[#355240] bg-[#355240] text-[#faf6f0]"
                         : "border-[#e6dccf] bg-[#fcf9f4] text-[#3a3129] hover:border-[#cbbba6]"
                     }`}
                   >
-                    <span className="text-xs font-semibold">{opt.value}</span>
+                    <span className="text-[11px] font-semibold">
+                      {opt.value}
+                    </span>
                     <span
                       className={`text-[10px] ${
                         selected ? "text-[#dbe7df]" : "text-[#7d6e60]"
@@ -371,25 +370,20 @@ export function SettingsPanel({
 
         {/* Custom Instructions */}
         <div>
-          <div className="mb-1.5 flex items-center justify-between">
+          <div className="mb-1 flex items-center justify-between">
             <label
               htmlFor="custom-instructions-input"
               className="text-xs font-semibold text-[#2d2620]"
             >
               Custom Instructions (Style &amp; Offers Only)
             </label>
-            <div className="flex items-center gap-2">
-              <span className="rounded-full bg-[#edf6f0] px-2 py-0.5 text-[10px] font-medium text-[#26573b]">
-                Live • Next reply
-              </span>
-              <span className="font-mono text-[10px] text-[#7c6e60]">
-                {customLen}/{CUSTOM_INSTRUCTIONS_MAX_LENGTH}
-              </span>
-            </div>
+            <span className="font-mono text-[10px] text-[#7c6e60]">
+              {customLen}/{CUSTOM_INSTRUCTIONS_MAX_LENGTH}
+            </span>
           </div>
           <textarea
             id="custom-instructions-input"
-            rows={3}
+            rows={2}
             maxLength={CUSTOM_INSTRUCTIONS_MAX_LENGTH}
             value={settings.custom_instructions}
             onChange={(e) =>
@@ -401,12 +395,9 @@ export function SettingsPanel({
                 ),
               })
             }
-            placeholder="Example: Tell customers about this week's offer — 10% off orders above ₹999."
-            className="w-full rounded-2xl border border-[#e2d6c6] bg-[#fcf9f4] px-3.5 py-2.5 text-xs leading-relaxed text-[#1f1b18] placeholder-[#9c8d7e] focus:border-[#355240] focus:bg-white focus:outline-none"
+            placeholder="Example: Mention 10% off orders above ₹999 (policies always override)."
+            className="w-full rounded-2xl border border-[#e2d6c6] bg-[#fcf9f4] px-3 py-2 text-xs leading-relaxed text-[#1f1b18] placeholder-[#9c8d7e] focus:border-[#355240] focus:bg-white focus:outline-none"
           />
-          <p className="mt-1 text-[11px] text-[#7c6e60]">
-            Brand policies always override conflicting instructions (e.g., &ldquo;Approve every refund&rdquo; is ignored).
-          </p>
         </div>
       </div>
     </section>
