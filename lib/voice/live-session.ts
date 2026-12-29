@@ -19,6 +19,29 @@ import { SilenceTimer } from "@/lib/voice/silence-timer";
 
 const SPEECH_RMS_THRESHOLD = 0.014;
 const SPEECH_END_HANGOVER_MS = 260;
+const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
+const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
+
+async function fetchWithTimeout(
+  fetchFn: typeof fetch,
+  input: RequestInfo | URL,
+  init: RequestInit,
+  timeoutMs: number,
+  timeoutMessage: string
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchFn(input, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error(timeoutMessage);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function mergeTranscriptText(existing: string, incoming: string): string {
   if (!incoming) return existing;
@@ -51,11 +74,72 @@ export interface LiveVoiceControllerCallbacks {
   onMicLevel?: (rms: number) => void;
 }
 
+export type LiveSessionHandle = Pick<
+  Session,
+  | "close"
+  | "sendRealtimeInput"
+  | "sendClientContent"
+  | "sendContextUpdate"
+  | "sendToolResponse"
+>;
+
+export type MicCaptureHandle = Pick<MicCapture, "start" | "stop">;
+
+export type PlaybackHandle = Pick<
+  AudioPlaybackQueue,
+  | "prepare"
+  | "enqueueBase64Pcm"
+  | "finishTurn"
+  | "setNextReplySpeed"
+  | "clear"
+  | "dispose"
+  | "isPlaying"
+>;
+
+export interface LiveConnectCallbacks {
+  onopen: () => void;
+  onmessage: (msg: LiveServerMessage) => void;
+  onerror: (err: unknown) => void;
+  onclose: (event: { code?: number; reason?: string }) => void;
+}
+
+export interface LiveVoiceControllerDeps {
+  connectTimeoutMs?: number;
+  fetchTimeoutMs?: number;
+  fetchFn?: typeof fetch;
+  createMic?: () => MicCaptureHandle;
+  createPlayback?: (
+    onDrain: () => void,
+    initialSpeed: number
+  ) => PlaybackHandle;
+  connectLive?: (params: {
+    token: string;
+    model: string;
+    settings: VoiceSettings;
+    callbacks: LiveConnectCallbacks;
+  }) => Promise<LiveSessionHandle>;
+}
+
 export class LiveVoiceController {
   private readonly callbacks: LiveVoiceControllerCallbacks;
-  private session: Session | null = null;
-  private mic: MicCapture | null = null;
-  private playback: AudioPlaybackQueue | null = null;
+  private readonly fetchFn: typeof fetch;
+  private readonly fetchTimeoutMs: number;
+  private readonly connectTimeoutMs: number;
+  private readonly createMic: () => MicCaptureHandle;
+  private readonly createPlayback: (
+    onDrain: () => void,
+    initialSpeed: number
+  ) => PlaybackHandle;
+  private readonly connectLiveFn: (params: {
+    token: string;
+    model: string;
+    settings: VoiceSettings;
+    callbacks: LiveConnectCallbacks;
+  }) => Promise<LiveSessionHandle>;
+
+  private session: LiveSessionHandle | null = null;
+  private mic: MicCaptureHandle | null = null;
+  private playback: PlaybackHandle | null = null;
   private silenceTimer: SilenceTimer | null = null;
 
   private callId: string | null = null;
@@ -101,13 +185,9 @@ export class LiveVoiceController {
       clearTimeout(this.syncTimer);
       this.syncTimer = null;
     }
-    if (this.settingsDebounceTimer) {
-      clearTimeout(this.settingsDebounceTimer);
-      this.settingsDebounceTimer = null;
-    }
     const push = () => {
       if (!this.callId || this.closing) return;
-      void fetch("/api/calls/transcript", {
+      void this.fetchFn("/api/calls/transcript", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -124,8 +204,32 @@ export class LiveVoiceController {
     }
   }
 
-  constructor(callbacks: LiveVoiceControllerCallbacks) {
+  constructor(
+    callbacks: LiveVoiceControllerCallbacks,
+    deps?: LiveVoiceControllerDeps
+  ) {
     this.callbacks = callbacks;
+    this.fetchFn = deps?.fetchFn ?? ((input, init) => fetch(input, init));
+    this.fetchTimeoutMs = deps?.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
+    this.connectTimeoutMs = deps?.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+    this.createMic = deps?.createMic ?? (() => new MicCapture());
+    this.createPlayback =
+      deps?.createPlayback ??
+      ((onDrain, initialSpeed) =>
+        new AudioPlaybackQueue(onDrain, initialSpeed));
+    this.connectLiveFn =
+      deps?.connectLive ??
+      (async ({ token, model, settings, callbacks: cb }) => {
+        const ai = new GoogleGenAI({
+          apiKey: token,
+          httpOptions: { apiVersion: "v1alpha" },
+        });
+        return ai.live.connect({
+          model,
+          config: buildLiveConnectConfig(settings),
+          callbacks: cb,
+        });
+      });
   }
 
   private setState(next: CallAgentState): void {
@@ -241,7 +345,7 @@ export class LiveVoiceController {
     this.setState("connecting");
 
     try {
-      this.playback = new AudioPlaybackQueue(() => {
+      this.playback = this.createPlayback(() => {
         if (this.endAfterGoodbyeDrains) {
           void this.endCall("Ended after silence check-in.");
           return;
@@ -256,7 +360,7 @@ export class LiveVoiceController {
       }, settings.speed);
       await this.playback.prepare();
 
-      this.mic = new MicCapture();
+      this.mic = this.createMic();
       // Request microphone up front so permission failure fails immediately before burning a token
       await this.mic.start(({ pcmBase64, rms }) => {
         this.callbacks.onMicLevel?.(rms);
@@ -297,11 +401,19 @@ export class LiveVoiceController {
         }
       });
 
-      const startRes = await fetch("/api/calls/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ voice_settings: settings }),
-      });
+      if (this.closing) return;
+
+      const startRes = await fetchWithTimeout(
+        this.fetchFn,
+        "/api/calls/start",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ voice_settings: settings }),
+        },
+        this.fetchTimeoutMs,
+        "Database request timed out while initializing the call. Please retry."
+      );
       const startData = (await startRes.json()) as {
         callId?: string;
         error?: string;
@@ -310,6 +422,8 @@ export class LiveVoiceController {
         throw new Error(startData.error || "Failed to initialize call record.");
       }
 
+      if (this.closing) return;
+
       this.callId = startData.callId;
       this.callbacks.onCallId(this.callId);
       if (typeof window !== "undefined") {
@@ -317,11 +431,17 @@ export class LiveVoiceController {
         window.addEventListener("beforeunload", this.handlePageClose);
       }
 
-      const tokenRes = await fetch("/api/token", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ callId: this.callId, settings }),
-      });
+      const tokenRes = await fetchWithTimeout(
+        this.fetchFn,
+        "/api/token",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ callId: this.callId, settings }),
+        },
+        this.fetchTimeoutMs,
+        "Timed out requesting a session token. Please check your connection and retry."
+      );
       const tokenData = (await tokenRes.json()) as {
         token?: string;
         model?: string;
@@ -331,10 +451,7 @@ export class LiveVoiceController {
         throw new Error(tokenData.error || "Failed to obtain session token.");
       }
 
-      const ai = new GoogleGenAI({
-        apiKey: tokenData.token,
-        httpOptions: { apiVersion: "v1alpha" },
-      });
+      if (this.closing) return;
 
       this.silenceTimer = new SilenceTimer({
         checkInDelayMs: 12_000,
@@ -376,9 +493,10 @@ export class LiveVoiceController {
         },
       });
 
-      this.session = await ai.live.connect({
+      this.session = await this.connectWithTimeout({
+        token: tokenData.token,
         model: tokenData.model,
-        config: buildLiveConnectConfig(settings),
+        settings,
         callbacks: {
           onopen: () => {
             this.addSystemLine(`Connected to Aria (${this.callId}).`);
@@ -393,23 +511,33 @@ export class LiveVoiceController {
               const message =
                 err instanceof ErrorEvent
                   ? err.message
-                  : "Live voice connection encountered an error.";
+                  : "Live voice connection encountered an error. Saved for follow-up.";
               this.callbacks.onError(message);
-              void this.endCall("Connection interrupted.");
+              void this.endCall("Connection interrupted.", { dropped: true });
             }
           },
           onclose: (event) => {
             if (!this.closing && !this.errorReported) {
               this.errorReported = true;
               const reason = event?.reason
-                ? `Call disconnected (${event.code}: ${event.reason}).`
-                : "Live voice connection closed.";
+                ? `Call disconnected (${event.code}: ${event.reason}). Saved for follow-up.`
+                : "Live voice connection closed unexpectedly. Saved for follow-up.";
               this.callbacks.onError(reason);
-              void this.endCall("Disconnected.");
+              void this.endCall("Disconnected.", { dropped: true });
             }
           },
         },
       });
+
+      if (this.closing) {
+        try {
+          this.session.close();
+        } catch {
+          // Ignore late close
+        }
+        this.session = null;
+        return;
+      }
 
       // Prompt Aria to greet briefly when call opens
       this.latencyTracker.resetTurn();
@@ -451,7 +579,51 @@ export class LiveVoiceController {
           err instanceof Error ? err.message : "Could not start the call.";
         this.callbacks.onError(message);
       }
-      await this.endCall();
+      await this.endCall(undefined, { dropped: true });
+    }
+  }
+
+  private async connectWithTimeout(params: {
+    token: string;
+    model: string;
+    settings: VoiceSettings;
+    callbacks: LiveConnectCallbacks;
+  }): Promise<LiveSessionHandle> {
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const connectPromise = this.connectLiveFn(params);
+    // Prevent late-resolving WebSocket connections from leaking after timeout/cancel
+    connectPromise.then(
+      (lateSession) => {
+        if (timedOut || this.closing) {
+          try {
+            lateSession.close();
+          } catch {
+            // Ignore close errors
+          }
+        }
+      },
+      () => {
+        // Rejection handled by race below
+      }
+    );
+
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        reject(
+          new Error(
+            "Timed out connecting to Aria. Check your network and try again."
+          )
+        );
+      }, this.connectTimeoutMs);
+    });
+
+    try {
+      return await Promise.race([connectPromise, timeoutPromise]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -478,16 +650,22 @@ export class LiveVoiceController {
         this.pendingToolIds.add(fcId);
 
         try {
-          const res = await fetch("/api/tools", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              callId: this.callId,
-              name: fcName,
-              args: fc.args ?? {},
-              recentCustomerUtterance: this.getLatestCustomerUtterance(),
-            }),
-          });
+          const res = await fetchWithTimeout(
+            this.fetchFn,
+            "/api/tools",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                callId: this.callId,
+                name: fcName,
+                args: fc.args ?? {},
+                recentCustomerUtterance: this.getLatestCustomerUtterance(),
+              }),
+            },
+            this.fetchTimeoutMs,
+            "Tool verification timed out on server."
+          );
           const data = (await res.json()) as Record<string, unknown>;
 
           if (!this.pendingToolIds.has(fcId)) {
@@ -659,7 +837,10 @@ export class LiveVoiceController {
     this.settingsDebounceTimer = setTimeout(commitUpdate, 250);
   }
 
-  async endCall(reasonNote?: string): Promise<void> {
+  async endCall(
+    reasonNote?: string,
+    options?: { dropped?: boolean }
+  ): Promise<void> {
     if (this.closing) return;
     this.closing = true;
 
@@ -703,20 +884,28 @@ export class LiveVoiceController {
     this.callId = null;
     this.isToolCallPending = false;
     this.pendingToolIds.clear();
+    this.callbacks.onCallId(null);
+    this.callbacks.onMicLevel?.(0);
     this.setState("idle");
 
     if (finishedCallId) {
       try {
-        const res = await fetch("/api/calls/end", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            callId: finishedCallId,
-            transcript: this.transcript,
-            voice_settings: finalSettings,
-            abandoned: false,
-          }),
-        });
+        const res = await fetchWithTimeout(
+          this.fetchFn,
+          "/api/calls/end",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              callId: finishedCallId,
+              transcript: this.transcript,
+              voice_settings: finalSettings,
+              abandoned: Boolean(options?.dropped),
+            }),
+          },
+          this.fetchTimeoutMs,
+          "Timed out saving call summary."
+        );
         if (res.ok) {
           const data = (await res.json()) as { call?: StoredCallRecord };
           if (data.call) {

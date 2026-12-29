@@ -89,6 +89,32 @@ describe("buildStructuredCallRecord", () => {
     expect(record.customer_sentiment).toBe("OTHER");
     expect(record.voice_settings.speed).toBe(1.15);
   });
+
+  it("marks dropped (abandoned) calls as UNRESOLVED and needing follow-up", () => {
+    const record = buildStructuredCallRecord({
+      facts: {
+        call_id: "CALL-0012",
+        verified_orders: ["ORD-101"],
+        last_order_id: "ORD-101",
+        tools_used: ["get_order_details"],
+        handed_off_to_human: false,
+        voice_settings: DEFAULT_VOICE_SETTINGS,
+        abandoned: true,
+      },
+      modelOutput: {
+        customer_intent: "ORDER_STATUS",
+        resolution_status: "RESOLVED",
+        language: "English",
+        customer_sentiment: "NEUTRAL",
+        call_summary: "Customer verified ORD-101 before the connection dropped.",
+      },
+      summaryFailed: false,
+    });
+
+    expect(record.resolution_status).toBe("UNRESOLVED");
+    expect(record.needs_followup).toBe(true);
+    expect(record.order_id).toBe("ORD-101");
+  });
 });
 
 describe("computeDashboardStats", () => {
