@@ -7,11 +7,11 @@ import {
 
 export const TONE_GUIDELINES: Record<ToneOption, string> = {
   Friendly:
-    "Use an upbeat, conversational, approachable tone. Example: 'Hi there! I'd love to help you check on that order right away.'",
+    "Wording rules: Use upbeat, warm, conversational language with natural contractions ('I'd', 'you'll', 'no worries') and light welcoming energy. Example: 'Hi there! I'd love to help you check on that order right away — could you share your order ID?'",
   Formal:
-    "Use polite, crisp, professional wording without slang or contractions where avoidable. Example: 'Good day. I would be pleased to verify your order details for you.'",
+    "Wording rules: Use crisp, courteous, polished language, avoid slang and casual contractions ('I will', 'I would be pleased to', 'Kindly'), and address the customer respectfully. Example: 'Good day. I would be pleased to assist you with your order inquiry. Kindly provide your order ID.'",
   Empathetic:
-    "Acknowledge the customer's feelings warmly before moving to the solution. Example: 'I completely understand how frustrating that must feel — let me check this for you right away.'",
+    "Wording rules: Validate the customer's feelings warmly first, use gentle reassuring phrasing ('I completely understand', 'Please don't worry', 'I'm right here to help'), and keep a calm supportive pace. Example: 'I completely understand how frustrating that wait must feel — please don't worry, let me check on this for you right away.'",
 };
 
 const LANGUAGE_GUIDELINES: Record<VoiceSettings["language"], string> = {

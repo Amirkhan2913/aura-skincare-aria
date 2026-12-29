@@ -4,6 +4,7 @@ import {
   Session,
 } from "@google/genai";
 import { buildLiveConnectConfig } from "@/lib/live-config";
+import { buildAriaSystemInstruction } from "@/lib/prompt";
 import {
   CallAgentState,
   HandoffRecord,
@@ -65,6 +66,7 @@ export class LiveVoiceController {
   private endAfterGoodbyeDrains = false;
   private closing = false;
   private errorReported = false;
+  private activeSettings: VoiceSettings | null = null;
 
   private userSpeakingNow = false;
   private lastVoiceActivityAt = 0;
@@ -174,6 +176,7 @@ export class LiveVoiceController {
 
     this.closing = false;
     this.errorReported = false;
+    this.activeSettings = { ...settings };
     this.transcript = [];
     this.activeCustomerEntryId = null;
     this.activeAriaEntryId = null;
@@ -196,7 +199,7 @@ export class LiveVoiceController {
         ) {
           this.setState("listening");
         }
-      });
+      }, settings.speed);
       await this.playback.prepare();
 
       this.mic = new MicCapture();
@@ -506,6 +509,7 @@ export class LiveVoiceController {
     }
 
     if (sc.turnComplete) {
+      this.playback?.finishTurn();
       this.turnCompleteArrived = true;
       this.activeAriaEntryId = null;
       this.currentTurnResponseTimeMs = undefined;
@@ -518,6 +522,41 @@ export class LiveVoiceController {
         }
       }
     }
+  }
+
+  /**
+   * Applies live control-panel changes mid-call starting from Aria's next reply.
+   * Voice selection is excluded because speechConfig is fixed for the WebSocket session.
+   */
+  updateSettingsLive(nextSettings: VoiceSettings): void {
+    if (this.closing) return;
+
+    this.playback?.setNextReplySpeed(nextSettings.speed);
+
+    const prev = this.activeSettings;
+    const promptChanged =
+      !prev ||
+      prev.tone !== nextSettings.tone ||
+      prev.language !== nextSettings.language ||
+      prev.reply_length !== nextSettings.reply_length ||
+      prev.custom_instructions !== nextSettings.custom_instructions;
+
+    const speedChanged = prev && prev.speed !== nextSettings.speed;
+
+    if (this.session && promptChanged) {
+      this.session.sendContextUpdate({
+        systemInstruction: buildAriaSystemInstruction(nextSettings),
+      });
+      this.addSystemLine(
+        `Updated live style (${nextSettings.tone}, ${nextSettings.language}, ${nextSettings.reply_length}) — applies from next reply.`
+      );
+    } else if (this.session && speedChanged) {
+      this.addSystemLine(
+        `Updated speech speed to ${nextSettings.speed.toFixed(2)}x — applies from next reply.`
+      );
+    }
+
+    this.activeSettings = { ...nextSettings };
   }
 
   async endCall(reasonNote?: string): Promise<void> {

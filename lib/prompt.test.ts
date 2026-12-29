@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildAriaSystemInstruction } from "@/lib/prompt";
+import { TONE_GUIDELINES, buildAriaSystemInstruction } from "@/lib/prompt";
 import { DEFAULT_VOICE_SETTINGS } from "@/lib/types";
 
 describe("buildAriaSystemInstruction", () => {
@@ -25,5 +25,13 @@ describe("buildAriaSystemInstruction", () => {
     expect(prompt).toContain("--- BEGIN CUSTOM INSTRUCTIONS ---");
     expect(prompt).toContain("--- END CUSTOM INSTRUCTIONS ---");
     expect(prompt).toContain("CANNOT place or create new orders");
+  });
+
+  it("provides distinct wording rules and an example line for each tone", () => {
+    expect(TONE_GUIDELINES.Friendly).toContain("Example:");
+    expect(TONE_GUIDELINES.Formal).toContain("Example:");
+    expect(TONE_GUIDELINES.Empathetic).toContain("Example:");
+    expect(TONE_GUIDELINES.Friendly).not.toBe(TONE_GUIDELINES.Formal);
+    expect(TONE_GUIDELINES.Formal).not.toBe(TONE_GUIDELINES.Empathetic);
   });
 });

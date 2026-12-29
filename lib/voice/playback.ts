@@ -1,4 +1,5 @@
 import { base64Int16ToFloat32 } from "@/lib/voice/audio-utils";
+import { StreamingTimeStretcher } from "@/lib/voice/time-stretch";
 
 const GEMINI_OUTPUT_SAMPLE_RATE = 24000;
 
@@ -8,8 +9,13 @@ export class AudioPlaybackQueue {
   private activeSources = new Set<AudioBufferSourceNode>();
   private onDrainCallback?: () => void;
 
-  constructor(onDrain?: () => void) {
+  private pendingSpeed = 1.0;
+  private activeStretcher: StreamingTimeStretcher | null = null;
+  private firstChunkCallbackPending: (() => void) | null = null;
+
+  constructor(onDrain?: () => void, initialSpeed = 1.0) {
     this.onDrainCallback = onDrain;
+    this.pendingSpeed = Math.min(1.3, Math.max(0.7, initialSpeed));
   }
 
   private ensureContext(): AudioContext {
@@ -31,11 +37,18 @@ export class AudioPlaybackQueue {
     }
   }
 
-  enqueueBase64Pcm(base64: string, onFirstChunkStart?: () => void): void {
-    const ctx = this.ensureContext();
-    const samples = base64Int16ToFloat32(base64);
+  /**
+   * Updates the target speed for Aria's next reply turn without altering
+   * audio that is currently streaming/playing mid-sentence.
+   */
+  setNextReplySpeed(speed: number): void {
+    this.pendingSpeed = Math.min(1.3, Math.max(0.7, speed));
+  }
+
+  private scheduleSamples(samples: Float32Array): void {
     if (samples.length === 0) return;
 
+    const ctx = this.ensureContext();
     const buffer = ctx.createBuffer(
       1,
       samples.length,
@@ -62,11 +75,46 @@ export class AudioPlaybackQueue {
       }
     };
 
-    if (wasIdle) {
-      onFirstChunkStart?.();
+    if (wasIdle && this.firstChunkCallbackPending) {
+      const cb = this.firstChunkCallbackPending;
+      this.firstChunkCallbackPending = null;
+      cb();
     }
 
     source.start(startAt);
+  }
+
+  enqueueBase64Pcm(base64: string, onFirstChunkStart?: () => void): void {
+    const rawSamples = base64Int16ToFloat32(base64);
+    if (rawSamples.length === 0) return;
+
+    if (onFirstChunkStart) {
+      this.firstChunkCallbackPending = onFirstChunkStart;
+    }
+
+    // Latch pendingSpeed at the start of each Aria reply turn
+    if (!this.activeStretcher) {
+      this.activeStretcher = new StreamingTimeStretcher(
+        this.pendingSpeed,
+        GEMINI_OUTPUT_SAMPLE_RATE
+      );
+    }
+
+    const stretched = this.activeStretcher.processChunk(rawSamples);
+    this.scheduleSamples(stretched);
+  }
+
+  /**
+   * Flushes any buffered time-stretch tail when a model turn finishes,
+   * and resets the active stretcher so the next reply picks up pendingSpeed.
+   */
+  finishTurn(): void {
+    if (this.activeStretcher) {
+      const tail = this.activeStretcher.flush();
+      this.activeStretcher = null;
+      this.scheduleSamples(tail);
+    }
+    this.firstChunkCallbackPending = null;
   }
 
   isPlaying(): boolean {
@@ -88,6 +136,8 @@ export class AudioPlaybackQueue {
     }
     this.activeSources.clear();
     this.nextStartTime = 0;
+    this.activeStretcher = null;
+    this.firstChunkCallbackPending = null;
   }
 
   dispose(): void {

@@ -4,17 +4,22 @@ import { Leaf, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CallControls } from "@/components/CallControls";
 import { HandoffCard } from "@/components/HandoffCard";
+import { SettingsPanel } from "@/components/SettingsPanel";
 import { TestHelperBox } from "@/components/TestHelperBox";
 import { TranscriptPanel } from "@/components/TranscriptPanel";
 import { AURA_POLICIES } from "@/lib/policies";
+import { normalizeVoiceSettings } from "@/lib/settings-schema";
 import {
   CallAgentState,
   DEFAULT_VOICE_SETTINGS,
   HandoffRecord,
   OrderRecord,
   TranscriptEntry,
+  VoiceSettings,
 } from "@/lib/types";
 import { LiveVoiceController } from "@/lib/voice/live-session";
+
+const LOCAL_SETTINGS_KEY = "aura_aria_voice_settings_v1";
 
 export default function HomePage() {
   const [agentState, setAgentState] = useState<CallAgentState>("idle");
@@ -24,12 +29,17 @@ export default function HomePage() {
   const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
   const [handoffs, setHandoffs] = useState<HandoffRecord[]>([]);
 
+  const [settings, setSettings] = useState<VoiceSettings>(DEFAULT_VOICE_SETTINGS);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [resetting, setResetting] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
 
   const controllerRef = useRef<LiveVoiceController | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fetchOrders = useCallback(async () => {
     try {
@@ -53,12 +63,107 @@ export default function HomePage() {
 
   useEffect(() => {
     void fetchOrders();
+
+    // Hydrate from localStorage immediately, then reconcile with Postgres
+    try {
+      const cached = localStorage.getItem(LOCAL_SETTINGS_KEY);
+      if (cached) {
+        setSettings(normalizeVoiceSettings(JSON.parse(cached)));
+      }
+    } catch {
+      // Ignore malformed localStorage cache
+    }
+
+    fetch("/api/settings", { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as { settings?: VoiceSettings };
+        if (data.settings) {
+          const normalized = normalizeVoiceSettings(data.settings);
+          setSettings(normalized);
+          try {
+            localStorage.setItem(LOCAL_SETTINGS_KEY, JSON.stringify(normalized));
+          } catch {
+            // Ignore storage quota errors
+          }
+        }
+      })
+      .catch(() => {});
   }, [fetchOrders]);
 
   useEffect(() => {
     return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       void controllerRef.current?.endCall();
     };
+  }, []);
+
+  const handleSettingsChange = useCallback((rawNext: VoiceSettings) => {
+    const next = normalizeVoiceSettings(rawNext);
+    setSettings(next);
+    setSettingsError(null);
+
+    try {
+      localStorage.setItem(LOCAL_SETTINGS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    controllerRef.current?.updateSettingsLive(next);
+
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+    }
+    setSavingSettings(true);
+    saveTimerRef.current = setTimeout(async () => {
+      try {
+        const res = await fetch("/api/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ settings: next }),
+        });
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) {
+          setSettingsError(data.error || "Could not save settings to server.");
+        }
+      } catch {
+        setSettingsError("Network error while saving settings.");
+      } finally {
+        setSavingSettings(false);
+      }
+    }, 300);
+  }, []);
+
+  const handleResetSettings = useCallback(async () => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+    }
+    setSettings(DEFAULT_VOICE_SETTINGS);
+    setSettingsError(null);
+
+    try {
+      localStorage.setItem(
+        LOCAL_SETTINGS_KEY,
+        JSON.stringify(DEFAULT_VOICE_SETTINGS)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    controllerRef.current?.updateSettingsLive(DEFAULT_VOICE_SETTINGS);
+
+    setSavingSettings(true);
+    try {
+      const res = await fetch("/api/settings", { method: "DELETE" });
+      if (!res.ok) {
+        const data = (await res.json()) as { error?: string };
+        setSettingsError(data.error || "Could not reset settings on server.");
+      }
+    } catch {
+      setSettingsError("Network error while resetting settings.");
+    } finally {
+      setSavingSettings(false);
+    }
   }, []);
 
   const handleStartCall = useCallback(async () => {
@@ -78,8 +183,8 @@ export default function HomePage() {
     });
 
     controllerRef.current = controller;
-    await controller.startCall(DEFAULT_VOICE_SETTINGS);
-  }, [fetchOrders]);
+    await controller.startCall(settings);
+  }, [fetchOrders, settings]);
 
   const handleEndCall = useCallback(async () => {
     await controllerRef.current?.endCall("Call ended by user.");
@@ -152,16 +257,6 @@ export default function HomePage() {
           ))}
 
           <TranscriptPanel entries={transcript} />
-        </div>
-
-        <aside className="space-y-5 lg:col-span-5">
-          <TestHelperBox
-            orders={orders}
-            loading={ordersLoading}
-            resetting={resetting}
-            dbError={dbError}
-            onResetDemoData={handleResetDemoData}
-          />
 
           <section className="rounded-3xl border border-[#e6dccf] bg-white/90 p-5 shadow-[0_12px_36px_-18px_rgba(53,42,33,0.16)] backdrop-blur">
             <div className="flex items-center gap-2">
@@ -173,7 +268,7 @@ export default function HomePage() {
             <p className="mt-0.5 text-[11px] text-[#75675a]">
               Aria answers strictly from these guardrails.
             </p>
-            <ul className="mt-3.5 space-y-2.5 text-xs text-[#54483d]">
+            <ul className="mt-3.5 grid grid-cols-1 gap-2 text-xs text-[#54483d] sm:grid-cols-2">
               {AURA_POLICIES.map((p) => (
                 <li
                   key={p.topic}
@@ -187,6 +282,25 @@ export default function HomePage() {
               ))}
             </ul>
           </section>
+        </div>
+
+        <aside className="space-y-5 lg:col-span-5">
+          <SettingsPanel
+            settings={settings}
+            callActive={agentState !== "idle"}
+            saving={savingSettings}
+            saveError={settingsError}
+            onChange={handleSettingsChange}
+            onResetToDefault={() => void handleResetSettings()}
+          />
+
+          <TestHelperBox
+            orders={orders}
+            loading={ordersLoading}
+            resetting={resetting}
+            dbError={dbError}
+            onResetDemoData={handleResetDemoData}
+          />
         </aside>
       </div>
     </main>
