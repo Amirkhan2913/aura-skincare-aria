@@ -1,5 +1,6 @@
 "use client";
 
+import { Leaf, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CallControls } from "@/components/CallControls";
 import { HandoffCard } from "@/components/HandoffCard";
@@ -105,18 +106,32 @@ export default function HomePage() {
   }, [fetchOrders]);
 
   return (
-    <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-4">
-        <div>
-          <span className="text-xs font-semibold tracking-wider text-rose-700 uppercase">
-            Aura Skincare Support
-          </span>
-          <h1 className="text-2xl font-bold tracking-tight text-stone-900">
-            Aria — AI Voice Support Agent
-          </h1>
+    <main className="mx-auto max-w-6xl px-4 py-7 sm:px-6 lg:px-8">
+      <header className="mb-7 flex flex-wrap items-center justify-between gap-4 border-b border-[#e4d9ca] pb-5">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#355240] to-[#4c6f59] text-[#faf6f0] shadow-sm">
+            <Leaf className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-semibold tracking-[0.18em] text-[#b86a5a] uppercase">
+                Aura Skincare
+              </span>
+              <span className="text-[#c9bba9]">•</span>
+              <span className="text-[11px] font-medium text-[#6f6154]">
+                Botanical Care Concierge
+              </span>
+            </div>
+            <h1 className="font-serif-display text-3xl font-semibold tracking-tight text-[#1f1b18] sm:text-4xl">
+              Aria Voice Support Studio
+            </h1>
+          </div>
         </div>
-        <div className="rounded-full border border-stone-200 bg-white px-3 py-1 text-xs font-medium text-stone-600">
-          English • Hindi • Hinglish
+
+        <div className="flex items-center gap-2">
+          <span className="rounded-full border border-[#e3d7c6] bg-white/80 px-3.5 py-1.5 text-xs font-medium text-[#52463c] shadow-2xs">
+            English • हिन्दी • Hinglish
+          </span>
         </div>
       </header>
 
@@ -148,14 +163,23 @@ export default function HomePage() {
             onResetDemoData={handleResetDemoData}
           />
 
-          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
-            <h3 className="text-sm font-semibold text-stone-900">
-              Aura Skincare Policies (Source of Truth)
-            </h3>
-            <ul className="mt-3 space-y-2 text-xs text-stone-600">
+          <section className="rounded-3xl border border-[#e6dccf] bg-white/90 p-5 shadow-[0_12px_36px_-18px_rgba(53,42,33,0.16)] backdrop-blur">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-[#b86a5a]" />
+              <h3 className="text-sm font-semibold text-[#1f1b18]">
+                Aura Skincare Policies
+              </h3>
+            </div>
+            <p className="mt-0.5 text-[11px] text-[#75675a]">
+              Aria answers strictly from these guardrails.
+            </p>
+            <ul className="mt-3.5 space-y-2.5 text-xs text-[#54483d]">
               {AURA_POLICIES.map((p) => (
-                <li key={p.topic}>
-                  <span className="font-semibold text-stone-800">
+                <li
+                  key={p.topic}
+                  className="rounded-2xl border border-[#efe7dc] bg-[#fcf9f4] px-3 py-2 leading-relaxed"
+                >
+                  <span className="font-semibold text-[#355240]">
                     {p.topic}:
                   </span>{" "}
                   {p.rule}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { MessageCircle } from "lucide-react";
 import { TranscriptEntry } from "@/lib/types";
 
 interface TranscriptPanelProps {
@@ -12,18 +13,18 @@ function formatLatencyBadge(ms: number): { text: string; className: string } {
   if (ms < 1500) {
     return {
       text: `${seconds}s`,
-      className: "bg-emerald-50 text-emerald-700 border-emerald-200",
+      className: "bg-emerald-50 text-[#265239] border-emerald-200",
     };
   }
   if (ms <= 2000) {
     return {
       text: `${seconds}s`,
-      className: "bg-amber-50 text-amber-700 border-amber-200",
+      className: "bg-amber-50 text-amber-800 border-amber-200",
     };
   }
   return {
     text: `${seconds}s`,
-    className: "bg-rose-50 text-rose-700 border-rose-200",
+    className: "bg-[#fdf2f0] text-[#9e4c3d] border-[#ebc2b9]",
   };
 }
 
@@ -35,18 +36,31 @@ export function TranscriptPanel({ entries }: TranscriptPanelProps) {
   }, [entries]);
 
   return (
-    <section className="flex h-[420px] flex-col rounded-2xl border border-stone-200 bg-white shadow-sm">
-      <div className="flex items-center justify-between border-b border-stone-100 px-5 py-3.5">
-        <h3 className="text-sm font-semibold text-stone-900">Live Transcript</h3>
-        <span className="text-xs text-stone-500">
-          Timestamps &amp; response latency (speech end → first audio)
+    <section className="flex h-[450px] flex-col overflow-hidden rounded-3xl border border-[#e6dccf] bg-white/90 shadow-[0_12px_36px_-18px_rgba(53,42,33,0.16)] backdrop-blur">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#efe7dc] bg-[#fcf9f4] px-6 py-4">
+        <div className="flex items-center gap-2">
+          <MessageCircle className="h-4 w-4 text-[#b86a5a]" />
+          <h3 className="text-sm font-semibold text-[#1f1b18]">
+            Live Call Transcript
+          </h3>
+        </div>
+        <span className="rounded-full border border-[#e8dfd2] bg-white px-2.5 py-0.5 text-[11px] text-[#75675a]">
+          Response time: speech end → first audio
         </span>
       </div>
 
-      <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+      <div className="flex-1 space-y-4 overflow-y-auto bg-[#fffdf9] px-6 py-5">
         {entries.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-center text-sm text-stone-400">
-            Start a call to see live transcripts from you and Aria.
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#f3ece2] text-[#8d7967]">
+              <MessageCircle className="h-5 w-5" />
+            </div>
+            <p className="text-sm font-medium text-[#5f5348]">
+              Ready for your call
+            </p>
+            <p className="max-w-xs text-xs text-[#8f8072]">
+              Try asking: &ldquo;Where is my order ORD-101?&rdquo; or &ldquo;Mujhe ORD-103 cancel karna hai.&rdquo;
+            </p>
           </div>
         ) : (
           entries.map((entry) => {
@@ -54,11 +68,13 @@ export function TranscriptPanel({ entries }: TranscriptPanelProps) {
               return (
                 <div
                   key={entry.id}
-                  className="flex items-center justify-center gap-2 text-xs text-stone-400"
+                  className="flex items-center justify-center gap-2 py-0.5 text-[11px] text-[#9b8c7d]"
                 >
+                  <span className="h-px w-6 bg-[#ebe2d6]" />
                   <span>{entry.timestamp}</span>
                   <span>•</span>
                   <span>{entry.text}</span>
+                  <span className="h-px w-6 bg-[#ebe2d6]" />
                 </div>
               );
             }
@@ -74,25 +90,30 @@ export function TranscriptPanel({ entries }: TranscriptPanelProps) {
                 key={entry.id}
                 className={`flex flex-col ${isAria ? "items-start" : "items-end"}`}
               >
-                <div className="mb-1 flex items-center gap-2 text-[11px] text-stone-500">
-                  <span className="font-medium text-stone-700">
-                    {isAria ? "Aria" : "Customer"}
+                <div className="mb-1.5 flex items-center gap-2 text-[11px] text-[#7c6e60]">
+                  {isAria && (
+                    <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[#b86a5a] text-[10px] font-bold text-white">
+                      A
+                    </span>
+                  )}
+                  <span className="font-semibold text-[#3f362e]">
+                    {isAria ? "Aria • Aura Care" : "You"}
                   </span>
                   <span>{entry.timestamp}</span>
                   {latency && (
                     <span
-                      className={`rounded-full border px-1.5 py-0.2 font-medium ${latency.className}`}
-                      title="Time from end of customer speech to first Aria audio"
+                      className={`rounded-full border px-2 py-0.2 font-mono text-[10px] font-semibold ${latency.className}`}
+                      title="Latency from end of customer speech to first Aria audio"
                     >
                       {latency.text}
                     </span>
                   )}
                 </div>
                 <div
-                  className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm leading-relaxed ${
+                  className={`max-w-[84%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-xs ${
                     isAria
-                      ? "bg-stone-100 text-stone-900"
-                      : "bg-rose-700 text-white"
+                      ? "rounded-tl-sm border border-[#eadfd1] bg-[#f5efe6] text-[#1f1b18]"
+                      : "rounded-tr-sm bg-[#355240] text-[#faf6f0]"
                   }`}
                 >
                   {entry.text}
