@@ -80,35 +80,27 @@ export function SettingsPanel({
     setPreviewingVoice(voiceId);
 
     try {
-      const res = await fetch("/api/voice-preview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ voice: voiceId }),
-      });
-      const data = (await res.json()) as {
-        audioBase64?: string;
-        mimeType?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.audioBase64) {
-        throw new Error(data.error || "Could not preview voice.");
+      const validVoice = FEMALE_VOICES.find((v) => v.id === voiceId);
+      if (!validVoice) {
+        throw new Error("Unsupported voice selected.");
       }
 
-      const audio = new Audio(
-        `data:${data.mimeType || "audio/wav"};base64,${data.audioBase64}`
-      );
+      const audio = new Audio(`/previews/${validVoice.id.toLowerCase()}.wav`);
       audioRef.current = audio;
-      setPlayingVoice(voiceId);
+      setPlayingVoice(validVoice.id);
       audio.onended = () => {
         setPlayingVoice(null);
         audioRef.current = null;
       };
       audio.onerror = () => {
         setPlayingVoice(null);
-        setPreviewError("Browser could not play preview audio.");
+        audioRef.current = null;
+        setPreviewError("Could not load pre-recorded preview audio.");
       };
       await audio.play();
     } catch (err) {
+      setPlayingVoice(null);
+      audioRef.current = null;
       setPreviewError(
         err instanceof Error ? err.message : "Voice preview failed."
       );
