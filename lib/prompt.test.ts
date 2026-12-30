@@ -26,6 +26,8 @@ describe("buildAriaSystemInstruction", () => {
     expect(prompt).toContain("--- END CUSTOM INSTRUCTIONS ---");
     expect(prompt).toContain("CANNOT place or create new orders");
     expect(prompt).toContain("CANNOT recommend, suggest, or help choose skincare products");
+    expect(prompt).toContain("log_unanswered_question");
+    expect(prompt).toContain("without logging them as unanswered support questions");
   });
 
   it("provides distinct wording rules and an example line for each tone", () => {

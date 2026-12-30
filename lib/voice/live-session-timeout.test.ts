@@ -184,4 +184,81 @@ describe("LiveVoiceController timeout and dropped-call hardening", () => {
       abandoned: true,
     });
   });
+
+  it("keeps the call running if log_unanswered_question fails or times out", async () => {
+    const audio = createFakeAudioEnv();
+    let capturedCallbacks: LiveConnectCallbacks | null = null;
+    const fakeSession = makeFakeSession();
+    const errors: string[] = [];
+
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/calls/start") {
+        return new Response(JSON.stringify({ callId: "CALL-LOG-FAIL" }), {
+          status: 200,
+        });
+      }
+      if (url === "/api/token") {
+        return new Response(
+          JSON.stringify({ token: "tok", model: "gemini-4-live" }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/tools") {
+        return new Response(JSON.stringify({ error: "DB error" }), {
+          status: 503,
+        });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const controller = new LiveVoiceController(
+      {
+        onCallId: vi.fn(),
+        onStateChange: vi.fn(),
+        onTranscriptChange: vi.fn(),
+        onHandoff: vi.fn(),
+        onOrdersMutated: vi.fn(),
+        onError: (msg) => errors.push(msg),
+      },
+      {
+        fetchFn: fetchFn as unknown as typeof fetch,
+        createMic: audio.createMic,
+        createPlayback: audio.createPlayback,
+        connectLive: async ({ callbacks }) => {
+          capturedCallbacks = callbacks;
+          callbacks.onopen();
+          return fakeSession;
+        },
+      }
+    );
+
+    await controller.startCall(DEFAULT_VOICE_SETTINGS);
+    capturedCallbacks!.onmessage({
+      toolCall: {
+        functionCalls: [
+          {
+            id: "fc-log-1",
+            name: "log_unanswered_question",
+            args: { question: "Do you have a student discount?" },
+          },
+        ],
+      },
+    } as never);
+
+    await new Promise((r) => setTimeout(r, 25));
+
+    expect(errors).toEqual([]);
+    expect(fakeSession.sendToolResponse).toHaveBeenCalledWith({
+      functionResponses: [
+        expect.objectContaining({
+          id: "fc-log-1",
+          name: "log_unanswered_question",
+          response: expect.objectContaining({ ok: true, logged: false }),
+        }),
+      ],
+    });
+
+    await controller.endCall("Done");
+  });
 });

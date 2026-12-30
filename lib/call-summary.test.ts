@@ -183,5 +183,21 @@ describe("computeDashboardStats", () => {
       "CALL-4",
       "CALL-5",
     ]);
+    expect(stats.unansweredQuestionsCount).toBe(0);
+    expect(stats.unansweredQuestions).toEqual([]);
+
+    const withQuestions = computeDashboardStats([], {
+      totalCount: 1,
+      items: [
+        {
+          id: 7,
+          call_id: "CALL-5",
+          question: "Do you have a student discount?",
+          created_at: "2026-12-30T10:00:00.000Z",
+        },
+      ],
+    });
+    expect(withQuestions.unansweredQuestionsCount).toBe(1);
+    expect(withQuestions.unansweredQuestions[0].call_id).toBe("CALL-5");
   });
 });
