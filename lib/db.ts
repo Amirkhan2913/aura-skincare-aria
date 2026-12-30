@@ -9,7 +9,7 @@ export class DatabaseUnavailableError extends Error {
   }
 }
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const globalForDb = globalThis as unknown as {
   pgPool?: Pool;
@@ -101,6 +101,17 @@ async function runSchemaAndSeed(): Promise<void> {
 
     CREATE INDEX IF NOT EXISTS idx_token_rate_limits_ip_created
       ON token_rate_limits (ip, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS unanswered_questions (
+      id SERIAL PRIMARY KEY,
+      call_id TEXT NOT NULL REFERENCES calls(call_id) ON DELETE CASCADE,
+      question TEXT NOT NULL,
+      normalized_question TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_unanswered_questions_call_norm
+      ON unanswered_questions (call_id, normalized_question);
 
     CREATE SEQUENCE IF NOT EXISTS call_number_seq START WITH 1;
   `);

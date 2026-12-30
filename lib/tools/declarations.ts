@@ -71,4 +71,21 @@ export const ARIA_TOOL_DECLARATIONS: FunctionDeclaration[] = [
       required: ["reason", "summary"],
     },
   },
+  {
+    name: "log_unanswered_question",
+    behavior: Behavior.BLOCKING,
+    description:
+      "Log an Aura Skincare support question ONLY when brand policies and tool results do not cover it (for example student discounts or product recommendations), then offer a human specialist. NEVER call for off-topic trivia, policy-answered questions, or order verification errors.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        question: {
+          type: Type.STRING,
+          description:
+            "Brief summary of the unanswered Aura Skincare support question asked by the customer.",
+        },
+      },
+      required: ["question"],
+    },
+  },
 ];

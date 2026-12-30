@@ -1,5 +1,9 @@
 import { ensureDbReady } from "@/lib/db";
-import { HandoffRecord, OrderRecord } from "@/lib/types";
+import {
+  HandoffRecord,
+  OrderRecord,
+  UnansweredQuestionRecord,
+} from "@/lib/types";
 import { CallVerificationState, ToolRepository } from "@/lib/tools/service";
 
 export class PostgresToolRepository implements ToolRepository {
@@ -114,5 +118,24 @@ export class PostgresToolRepository implements ToolRepository {
        WHERE call_id = $1`,
       [input.callId, input.toolName, JSON.stringify(logEntry)]
     );
+  }
+
+  async logUnansweredQuestion(input: {
+    callId: string;
+    question: string;
+    normalizedQuestion: string;
+  }): Promise<{ record: UnansweredQuestionRecord | null; duplicate: boolean }> {
+    const pool = await ensureDbReady();
+    const res = await pool.query<UnansweredQuestionRecord>(
+      `INSERT INTO unanswered_questions (call_id, question, normalized_question)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (call_id, normalized_question) DO NOTHING
+       RETURNING id, call_id, question, created_at`,
+      [input.callId, input.question, input.normalizedQuestion]
+    );
+    if (res.rowCount === 0) {
+      return { record: null, duplicate: true };
+    }
+    return { record: res.rows[0], duplicate: false };
   }
 }

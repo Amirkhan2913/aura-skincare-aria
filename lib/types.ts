@@ -63,6 +63,13 @@ export interface HandoffRecord {
   created_at: string;
 }
 
+export interface UnansweredQuestionRecord {
+  id?: number;
+  call_id: string;
+  question: string;
+  created_at: string;
+}
+
 export interface ToolCallLog {
   name: string;
   args: Record<string, unknown>;
@@ -161,4 +168,6 @@ export interface DashboardStats {
   shareResolvedLabel: string;
   topReasons: DashboardReasonStat[];
   followupCalls: StoredCallRecord[];
+  unansweredQuestionsCount: number;
+  unansweredQuestions: UnansweredQuestionRecord[];
 }

@@ -122,3 +122,76 @@ export function isLikelyCancellationRefusal(utterance: string | null | undefined
   if (!utterance || !utterance.trim()) return false;
   return REFUSAL_PATTERN.test(utterance) && !AFFIRM_PATTERN.test(utterance);
 }
+
+const PRICE_PREFIX_RE =
+  /(?:₹|rs\.?|inr)\s*\d{1,6}(?:,\d{2,3})*(?:\.\d{1,2})?\b/gi;
+const PRICE_SUFFIX_RE =
+  /\b\d{1,6}(?:,\d{2,3})*(?:\.\d{1,2})?\s*(?:rupees?|inr|rs\.?|₹)(?!\w)/gi;
+const FORMATTED_PHONE_RE = /(?:\+\d{1,3}[\s-]?)?\(?\d{2,5}\)?(?:[\s-]+\d{2,5}){1,3}/g;
+const SEPARATED_LAST4_RE =
+  /\b(phone|mobile|number|ending(?:\s+in)?|last\s*4(?:\s+digits)?|digits?|no\.?)\s*(?:is|are|:)?\s*\d{2}[\s-]+\d{2}\b/gi;
+const DIGIT_RUN_4_PLUS_RE = /(?<!\w)\+?\d{4,}\b/g;
+
+/**
+ * Cleans and masks sensitive numbers inside an unanswered support question:
+ * - Preserves prices such as "₹2500", "Rs. 499", "INR 1,250", or "499 rupees"
+ * - Masks formatted phone numbers, long digit strings, and standalone 4-digit phone endings
+ * - Caps length (default 240 chars) and returns lowercase normalized key for deduping
+ */
+export function sanitizeUnansweredQuestion(
+  raw: unknown,
+  maxLength = 240
+): { question: string; normalized: string } | null {
+  if (typeof raw !== "string") return null;
+
+  const collapsed = raw.trim().replace(/\s+/g, " ");
+  if (!collapsed) return null;
+
+  // Temporarily protect currency prices so 4-digit amounts like ₹2500 stay readable
+  const protectedPrices: string[] = [];
+  const stashPrice = (match: string): string => {
+    const idx = protectedPrices.length;
+    protectedPrices.push(match);
+    return `__PRICE_TOKEN_${idx}__`;
+  };
+
+  let masked = collapsed
+    .replace(PRICE_PREFIX_RE, stashPrice)
+    .replace(PRICE_SUFFIX_RE, stashPrice);
+
+  // Mask formatted/country-code phone numbers only when total digit count >= 7
+  // (avoids masking ranges like "3-5 business days" or "11-12")
+  masked = masked.replace(FORMATTED_PHONE_RE, (segment) => {
+    const digitCount = segment.replace(/\D/g, "").length;
+    return digitCount >= 7 ? "[REDACTED]" : segment;
+  });
+
+  // Mask spaced/hyphenated 4-digit endings right after phone cues (e.g. "last 4 digits 11 77")
+  masked = masked.replace(SEPARATED_LAST4_RE, "$1 [REDACTED]");
+
+  // Mask standalone 4-digit endings and any remaining 4+ digit numbers
+  masked = masked.replace(DIGIT_RUN_4_PLUS_RE, "[REDACTED]");
+
+  // Collapse adjacent redaction markers produced by separated digits
+  masked = masked.replace(/(?:\[REDACTED\][\s-]*){2,}/g, "[REDACTED] ");
+  masked = masked.replace(/\s+/g, " ").trim();
+
+  // Restore protected price tokens
+  masked = masked.replace(/__PRICE_TOKEN_(\d+)__/g, (_, iStr) => {
+    const idx = Number(iStr);
+    return protectedPrices[idx] ?? "";
+  });
+
+  const safeMax = Math.max(16, maxLength);
+  const limited =
+    masked.length > safeMax
+      ? `${masked.slice(0, safeMax - 1).trimEnd()}…`
+      : masked;
+
+  if (!limited) return null;
+
+  return {
+    question: limited,
+    normalized: limited.toLowerCase(),
+  };
+}

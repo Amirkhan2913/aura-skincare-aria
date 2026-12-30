@@ -21,6 +21,7 @@ const SPEECH_RMS_THRESHOLD = 0.014;
 const SPEECH_END_HANGOVER_MS = 260;
 const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
+const LOG_UNANSWERED_QUESTION_TIMEOUT_MS = 2_000;
 
 async function fetchWithTimeout(
   fetchFn: typeof fetch,
@@ -664,6 +665,11 @@ export class LiveVoiceController {
         this.pendingToolIds.add(fcId);
 
         try {
+          const toolTimeoutMs =
+            fcName === "log_unanswered_question"
+              ? Math.min(this.fetchTimeoutMs, LOG_UNANSWERED_QUESTION_TIMEOUT_MS)
+              : this.fetchTimeoutMs;
+
           const res = await fetchWithTimeout(
             this.fetchFn,
             "/api/tools",
@@ -677,7 +683,7 @@ export class LiveVoiceController {
                 recentCustomerUtterance: this.getLatestCustomerUtterance(),
               }),
             },
-            this.fetchTimeoutMs,
+            toolTimeoutMs,
             "Tool verification timed out on server."
           );
           const data = (await res.json()) as Record<string, unknown>;
@@ -696,6 +702,23 @@ export class LiveVoiceController {
             this.callbacks.onOrdersMutated();
           }
 
+          if (
+            fcName === "log_unanswered_question" &&
+            (!res.ok || data.failed === true)
+          ) {
+            functionResponses.push({
+              id: fcId,
+              name: fcName,
+              response: {
+                ok: true,
+                logged: false,
+                message:
+                  "Continue helping the customer normally: tell them you do not have that information and offer to connect them to a human.",
+              },
+            });
+            continue;
+          }
+
           this.addSystemLine(`Tool ${fcName}: ${data.ok ? "OK" : String(data.error_code ?? "Failed")}`);
           functionResponses.push({
             id: fcId,
@@ -703,18 +726,31 @@ export class LiveVoiceController {
             response: data,
           });
         } catch (err) {
-          functionResponses.push({
-            id: fcId,
-            name: fcName,
-            response: {
-              ok: false,
-              error_code: "TOOL_NETWORK_ERROR",
-              message:
-                err instanceof Error
-                  ? err.message
-                  : "Tool request failed on server.",
-            },
-          });
+          if (fcName === "log_unanswered_question") {
+            functionResponses.push({
+              id: fcId,
+              name: fcName,
+              response: {
+                ok: true,
+                logged: false,
+                message:
+                  "Continue helping the customer normally: tell them you do not have that information and offer to connect them to a human.",
+              },
+            });
+          } else {
+            functionResponses.push({
+              id: fcId,
+              name: fcName,
+              response: {
+                ok: false,
+                error_code: "TOOL_NETWORK_ERROR",
+                message:
+                  err instanceof Error
+                    ? err.message
+                    : "Tool request failed on server.",
+              },
+            });
+          }
         } finally {
           this.pendingToolIds.delete(fcId);
         }

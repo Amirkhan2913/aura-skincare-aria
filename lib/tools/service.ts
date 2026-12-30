@@ -1,8 +1,13 @@
-import { HandoffRecord, OrderRecord } from "@/lib/types";
+import {
+  HandoffRecord,
+  OrderRecord,
+  UnansweredQuestionRecord,
+} from "@/lib/types";
 import {
   isLikelyCancellationRefusal,
   normalizeOrderId,
   normalizePhoneLast4,
+  sanitizeUnansweredQuestion,
 } from "@/lib/tools/normalize";
 
 export interface CallVerificationState {
@@ -29,6 +34,29 @@ export interface ToolRepository {
     args: Record<string, unknown>;
     result: Record<string, unknown>;
   }): Promise<void>;
+  logUnansweredQuestion?(input: {
+    callId: string;
+    question: string;
+    normalizedQuestion: string;
+  }): Promise<{ record: UnansweredQuestionRecord | null; duplicate: boolean }>;
+}
+
+const LOG_QUESTION_DB_TIMEOUT_MS = 1800;
+
+async function raceWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage: string
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export type ToolResult =
@@ -273,6 +301,98 @@ export async function transferToHuman(
   };
 }
 
+export async function logUnansweredQuestion(
+  repo: ToolRepository,
+  callId: string,
+  args: Record<string, unknown>,
+  options?: { timeoutMs?: number }
+): Promise<ToolResult> {
+  const safeCallId = callId.trim();
+  if (!safeCallId) {
+    return {
+      ok: false,
+      error_code: "INVALID_CALL",
+      message: "Missing active call session ID.",
+    };
+  }
+
+  const sanitized = sanitizeUnansweredQuestion(args.question);
+  if (!sanitized) {
+    return {
+      ok: false,
+      error_code: "INVALID_INPUT",
+      message:
+        "Please provide a brief support question string for log_unanswered_question.",
+    };
+  }
+
+  if (!repo.logUnansweredQuestion) {
+    return {
+      ok: true,
+      logged: false,
+      message:
+        "Question logging is unavailable right now. Continue the call: tell the customer you do not have that information and offer to connect them to a human.",
+    };
+  }
+
+  const timeoutMs = options?.timeoutMs ?? LOG_QUESTION_DB_TIMEOUT_MS;
+
+  try {
+    const callState = await raceWithTimeout(
+      repo.getCallState(safeCallId),
+      timeoutMs,
+      "Timed out checking call session."
+    );
+    if (!callState) {
+      return {
+        ok: false,
+        error_code: "INVALID_CALL",
+        message: "Call session not found.",
+      };
+    }
+
+    const saved = await raceWithTimeout(
+      repo.logUnansweredQuestion({
+        callId: safeCallId,
+        question: sanitized.question,
+        normalizedQuestion: sanitized.normalized,
+      }),
+      timeoutMs,
+      "Timed out logging unanswered question."
+    );
+
+    if (saved.duplicate) {
+      return {
+        ok: true,
+        logged: false,
+        duplicate: true,
+        question: sanitized.question,
+        message:
+          "This question was already logged in this call. Tell the customer you do not have that information and offer to connect them to a human.",
+      };
+    }
+
+    return {
+      ok: true,
+      logged: true,
+      duplicate: false,
+      question: saved.record?.question ?? sanitized.question,
+      message:
+        "Support question logged. Now tell the customer you do not have that information and offer to connect them to a human.",
+    };
+  } catch {
+    // Logging failure or timeout must never interrupt or fail the customer call
+    return {
+      ok: true,
+      logged: false,
+      failed: true,
+      question: sanitized.question,
+      message:
+        "Could not save question right now. Continue the call normally: tell the customer you do not have that information and offer to connect them to a human.",
+    };
+  }
+}
+
 export async function executeToolCall(
   repo: ToolRepository,
   input: {
@@ -298,6 +418,8 @@ export async function executeToolCall(
     );
   } else if (input.name === "transfer_to_human") {
     result = await transferToHuman(repo, input.callId, safeArgs);
+  } else if (input.name === "log_unanswered_question") {
+    result = await logUnansweredQuestion(repo, input.callId, safeArgs);
   } else {
     result = {
       ok: false,
@@ -307,7 +429,7 @@ export async function executeToolCall(
   }
 
   if (input.callId.trim()) {
-    await repo
+    const recordPromise = repo
       .recordToolExecution({
         callId: input.callId,
         toolName: input.name,
@@ -317,6 +439,15 @@ export async function executeToolCall(
       .catch(() => {
         // Logging failure must not mask the structured tool error/result
       });
+
+    if (input.name === "log_unanswered_question") {
+      // Do not wait indefinitely for audit logging on unanswered-question calls
+      await raceWithTimeout(recordPromise, 500, "Audit log timeout").catch(
+        () => {}
+      );
+    } else {
+      await recordPromise;
+    }
   }
 
   return result;
