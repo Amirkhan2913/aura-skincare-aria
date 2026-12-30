@@ -4,12 +4,17 @@ import {
   AlertTriangle,
   BarChart3,
   CheckCircle2,
+  HelpCircle,
   Phone,
   PhoneCall,
   RefreshCw,
   UserCheck,
 } from "lucide-react";
-import { formatIntentLabel, formatResolutionLabel } from "@/lib/format";
+import {
+  formatDisplayDateTime,
+  formatIntentLabel,
+  formatResolutionLabel,
+} from "@/lib/format";
 import { DashboardStats } from "@/lib/types";
 
 interface ManagerDashboardProps {
@@ -28,6 +33,8 @@ export function ManagerDashboard({
   onMakeTestCall,
 }: ManagerDashboardProps) {
   const isEmpty = stats.totalCalls === 0;
+  const unansweredCount = stats.unansweredQuestionsCount ?? 0;
+  const unansweredItems = stats.unansweredQuestions ?? [];
 
   return (
     <div className="space-y-6">
@@ -239,6 +246,61 @@ export function ManagerDashboard({
           )}
         </section>
       </div>
+
+      {/* Unanswered Questions */}
+      <section className="rounded-3xl border border-[#e6dccf] bg-white/95 p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#efe7dc] pb-3">
+          <div className="flex items-center gap-2">
+            <HelpCircle className="h-4 w-4 text-[#b86a5a]" />
+            <div>
+              <h3 className="text-sm font-semibold text-[#1f1b18]">
+                Unanswered Questions
+              </h3>
+              <p className="text-[11px] text-[#75675a]">
+                Skincare support questions not covered by current store policies.
+              </p>
+            </div>
+          </div>
+          <span className="rounded-full border border-[#e3d7c6] bg-[#faf6f0] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#5e5043]">
+            {unansweredCount} total
+          </span>
+        </div>
+
+        {unansweredItems.length === 0 ? (
+          <div className="mt-4 rounded-2xl border border-dashed border-[#dfd3c3] bg-[#fcf9f4] p-6 text-center text-xs text-[#75675a]">
+            No unanswered support questions logged yet.
+          </div>
+        ) : (
+          <div className="mt-3.5 space-y-2.5">
+            {unansweredItems.map((item, idx) => (
+              <div
+                key={item.id ?? `${item.call_id}-${idx}`}
+                className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#ede4d8] bg-[#fcf9f4] p-3.5 text-xs"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium leading-relaxed text-[#2b221c]">
+                    {item.question}
+                  </p>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[#75675a]">
+                    <span className="font-mono font-semibold text-[#355240]">
+                      {item.call_id}
+                    </span>
+                    <span>•</span>
+                    <span>{formatDisplayDateTime(item.created_at)}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenCall(item.call_id)}
+                  className="shrink-0 cursor-pointer rounded-xl border border-[#dfd3c3] bg-white px-3 py-1.5 text-xs font-medium text-[#355240] transition hover:bg-[#f2f7f4]"
+                >
+                  View call
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

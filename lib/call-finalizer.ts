@@ -9,6 +9,7 @@ import {
   HandoffRecord,
   StoredCallRecord,
   TranscriptEntry,
+  UnansweredQuestionRecord,
   VoiceSettings,
 } from "@/lib/types";
 
@@ -237,6 +238,28 @@ export async function listCallsWithHandoffs(): Promise<StoredCallRecord[]> {
      LIMIT 100`
   );
   return res.rows;
+}
+
+export async function listUnansweredQuestionsSummary(
+  limit = 100
+): Promise<{ totalCount: number; items: UnansweredQuestionRecord[] }> {
+  const pool = await ensureDbReady();
+  const [countRes, listRes] = await Promise.all([
+    pool.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM unanswered_questions`
+    ),
+    pool.query<UnansweredQuestionRecord>(
+      `SELECT id, call_id, question, created_at
+       FROM unanswered_questions
+       ORDER BY created_at DESC, id DESC
+       LIMIT $1`,
+      [limit]
+    ),
+  ]);
+  return {
+    totalCount: Number(countRes.rows[0]?.count ?? "0"),
+    items: listRes.rows,
+  };
 }
 
 export async function getCallDetailById(

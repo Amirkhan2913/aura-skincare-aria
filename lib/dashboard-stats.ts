@@ -3,10 +3,15 @@ import {
   DashboardReasonStat,
   DashboardStats,
   StoredCallRecord,
+  UnansweredQuestionRecord,
 } from "@/lib/types";
 
 export function computeDashboardStats(
-  calls: StoredCallRecord[]
+  calls: StoredCallRecord[],
+  unanswered?: {
+    totalCount: number;
+    items: UnansweredQuestionRecord[];
+  }
 ): DashboardStats {
   const completedCalls = calls.filter((c) => c.summary_record !== null);
   const totalCalls = completedCalls.length;
@@ -62,5 +67,8 @@ export function computeDashboardStats(
     shareResolvedLabel,
     topReasons,
     followupCalls,
+    unansweredQuestionsCount:
+      unanswered?.totalCount ?? (unanswered?.items.length ?? 0),
+    unansweredQuestions: unanswered?.items ?? [],
   };
 }
