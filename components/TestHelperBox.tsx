@@ -9,6 +9,7 @@ interface TestHelperBoxProps {
   resetting: boolean;
   dbError: string | null;
   onResetDemoData: () => void;
+  onRetry: () => void;
 }
 
 function statusPillClass(status: string): string {
@@ -34,6 +35,7 @@ export function TestHelperBox({
   resetting,
   dbError,
   onResetDemoData,
+  onRetry,
 }: TestHelperBoxProps) {
   return (
     <section className="rounded-3xl border border-[#e6dccf] bg-white/90 p-4 shadow-[0_12px_36px_-18px_rgba(53,42,33,0.16)] backdrop-blur">
@@ -61,11 +63,42 @@ export function TestHelperBox({
       </div>
 
       {dbError ? (
-        <div className="mt-2.5 rounded-2xl border border-[#ebc2b9] bg-[#fdf2f0] p-2.5 text-xs text-[#7d2e22]">
-          {dbError}
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#ebc2b9] bg-[#fdf2f0] p-2.5 text-xs text-[#7d2e22]">
+          <span className="min-w-0 flex-1 leading-relaxed">{dbError}</span>
+          <button
+            type="button"
+            onClick={onRetry}
+            disabled={loading}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-[#e3b5aa] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#7d2e22] transition hover:bg-[#faf0ee] disabled:opacity-50"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Retry
+          </button>
         </div>
       ) : loading ? (
-        <p className="mt-3 text-xs text-[#8f8072]">Loading sample orders...</p>
+        <div
+          role="status"
+          aria-label="Loading sample orders"
+          className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2"
+        >
+          <span className="sr-only">Loading sample orders...</span>
+          {[0, 1, 2, 3, 4, 5].map((idx) => (
+            <div
+              key={idx}
+              className="rounded-2xl border border-[#ede4d8] bg-[#fcf9f4] px-2.5 py-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <div className="h-3 w-14 animate-pulse rounded bg-[#e6dccf] motion-reduce:animate-none" />
+                  <div className="h-3 w-9 animate-pulse rounded bg-[#ede4d8] motion-reduce:animate-none" />
+                </div>
+                <div className="h-3.5 w-14 animate-pulse rounded-full bg-[#e6dccf] motion-reduce:animate-none" />
+              </div>
+              <div className="mt-2 h-2.5 w-4/5 animate-pulse rounded bg-[#ede4d8] motion-reduce:animate-none" />
+              <div className="mt-1.5 h-2 w-3/5 animate-pulse rounded bg-[#f1e9de] motion-reduce:animate-none" />
+            </div>
+          ))}
+        </div>
       ) : (
         <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
           {orders.map((order) => (
@@ -79,7 +112,10 @@ export function TestHelperBox({
                   <span className="font-mono text-[#355240]">
                     {order.order_id}
                   </span>
-                  <code className="rounded border border-[#e3d7c6] bg-white px-1 py-0.2 font-mono text-[10px] text-[#5e5043]">
+                  <code
+                    title="Last 4 phone digits"
+                    className="rounded border border-[#e3d7c6] bg-white px-1 py-0.2 font-mono text-[10px] text-[#5e5043]"
+                  >
                     {order.phone_last4}
                   </code>
                 </div>

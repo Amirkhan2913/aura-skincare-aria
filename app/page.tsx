@@ -74,8 +74,16 @@ export default function HomePage() {
   }, []);
 
   const fetchOrders = useCallback(async () => {
+    setOrdersLoading(true);
+    setDbError(null);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+
     try {
-      const res = await fetch("/api/orders", { cache: "no-store" });
+      const res = await fetch("/api/orders", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
       const data = (await res.json()) as {
         orders?: OrderRecord[];
         error?: string;
@@ -86,9 +94,14 @@ export default function HomePage() {
       }
       setDbError(null);
       setOrders(data.orders ?? []);
-    } catch {
-      setDbError("Network error while fetching orders from database.");
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        setDbError("Timed out loading sample orders from database. Please retry.");
+      } else {
+        setDbError("Network error while fetching orders from database.");
+      }
     } finally {
+      clearTimeout(timer);
       setOrdersLoading(false);
     }
   }, []);
@@ -451,6 +464,7 @@ export default function HomePage() {
               resetting={resetting}
               dbError={dbError}
               onResetDemoData={handleResetDemoData}
+              onRetry={() => void fetchOrders()}
             />
 
             <SettingsPanel
