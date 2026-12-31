@@ -220,7 +220,7 @@ export function SettingsPanel({
 
         {/* Female Voices 2x2 Grid */}
         <div>
-          <div className="mb-1 flex items-center justify-between">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
             <span className="text-xs font-semibold text-[#2d2620]">
               Voice (Female)
             </span>
@@ -236,7 +236,7 @@ export function SettingsPanel({
               return (
                 <div
                   key={voice.id}
-                  className={`flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-1.5 transition ${
+                  className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-2.5 py-2 transition ${
                     selected
                       ? "border-[#355240] bg-[#f2f7f4]"
                       : "border-[#e6dccf] bg-[#fcf9f4]"
@@ -254,10 +254,12 @@ export function SettingsPanel({
                           : "border-[#b8aa99] bg-white"
                       }`}
                     />
-                    <span className="truncate text-xs font-medium text-[#1f1b18]">
-                      {voice.id}{" "}
-                      <span className="font-normal text-[#75675a]">
-                        • {SHORT_VOICE_TAG[voice.id] ?? ""}
+                    <span className="min-w-0 leading-tight">
+                      <span className="block text-xs font-semibold text-[#1f1b18]">
+                        {voice.id}
+                      </span>
+                      <span className="block text-[10px] text-[#75675a]">
+                        {SHORT_VOICE_TAG[voice.id] ?? ""}
                       </span>
                     </span>
                   </button>
