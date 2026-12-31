@@ -20,13 +20,13 @@ It is for the support manager at Aura. Reading every transcript takes time, so t
 
 ```mermaid
 flowchart LR
-    B[Browser: mic, playback, UI] <-->|WebSocket, temporary token| G[Gemini Live: gemini-4-live]
-    B -->|HTTPS| A[Next.js API routes]
-    A <--> D[(Neon Postgres)]
-    A -->|after each call| F[Gemini Flash: call summary]
+    B["Browser (mic, playback, UI)"] <-->|"WebSocket, temporary token"| G["Gemini Live (gemini-4-live)"]
+    B -->|"HTTPS"| A["Next.js API routes"]
+    A <--> D[("Neon Postgres")]
+    A -->|"after each call"| F["Gemini Flash (gemini-3.5-flash-lite)"]
 ```
 
-Audio goes straight from the browser to Gemini. Tool calls go through the server, which checks them against the database. The API key stays on the server.
+Audio goes straight from the browser to `gemini-4-live`. Tool calls go through the server, which checks them against the database, and post-call summaries use `gemini-3.5-flash-lite`. The API key stays on the server.
 
 **Built with:** Next.js 16, React 19, TypeScript, Tailwind CSS 4, `@google/genai`, SoundTouchJS, Postgres (`pg`), Zod, Vitest and Vercel.
 
@@ -42,7 +42,7 @@ cp .env.example .env.local   # then add your own values
 npm run dev
 ```
 
-Open http://localhost:3000. The tables and six demo orders are created on the first request.
+Open http://localhost:3000. All orders and call records in the app are demo data—the tables and six demo orders are created on the first request, and there is no manager login.
 
 | Variable | Required | Purpose |
 |---|---|---|
@@ -61,14 +61,15 @@ npm run typecheck
 npm run build
 ```
 
-The 47 unit tests cover tool rules, prompt order, call finalising, rate limits and the audio helpers. They do not replace testing with a real microphone.
+The 48 unit tests (across 13 Vitest suites) cover tool rules, prompt ordering and delimiter sanitization, call finalising, rate limits, timeout cleanup, and audio helpers. They do not replace testing with a real microphone.
 
 **Response time:** over 23 replies in two live test calls, the median was 1.07 s, the fastest 0.50 s and the slowest 2.12 s.
 
 ## What is missing
 
+- All orders and stored calls are demo data (Reset demo data restores only the 6 sample orders).
+- There is no manager login; anyone with the link can view or change the control panel.
 - A new voice applies only from the next call. Other settings apply from the next reply.
-- There is no manager login.
 - Customers cannot upload photos of damaged items.
 - Short spoken digits sometimes need repeating in noisy rooms.
 - In Auto mode, a noisy start can briefly pick the wrong language.
