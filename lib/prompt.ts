@@ -27,7 +27,12 @@ const REPLY_LENGTH_GUIDELINES: Record<VoiceSettings["reply_length"], string> = {
 };
 
 export function sanitizeCustomInstructions(raw: string): string {
-  return raw.trim().slice(0, 400);
+  return raw
+    .replace(/---\s*(?:BEGIN|END)\s+CUSTOM\s+INSTRUCTIONS\s*---/gi, "")
+    .replace(/---+/g, "-")
+    .replace(/^\s*##+\s+/gm, "")
+    .trim()
+    .slice(0, 400);
 }
 
 /**
